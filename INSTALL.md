@@ -70,7 +70,9 @@ Choose **Post at HQ** on a bodyguard to switch them to guard duty. From the HQ p
 
 Open **Crew → [member] → Gear & vehicle** from the phone or F6. Use the D-pad and A to choose gear. B returns to that member. Assignments are free and saved per person. Members on the bench or away from your location receive their gear when they next appear.
 
-Version 0.7.0 upgrades company saves to schema 7. Back up company data first. Restore the matching backup if you downgrade.
+Use **Sell property** from the property page, even from a distance. **Keep property** cancels. **Confirm sale** credits half the purchase and upgrade costs to your treasury and resets upgrades, turf and rackets. Manual staff move to the bench and automatic staff take new assignments. Selling your HQ clears its designation. Finish or cancel patrols involving the property first. Sold walk-ins remain listed until you remove them.
+
+Versions 0.7.x upgrade company saves to schema 7. Back up company data first. Restore the matching backup if you downgrade.
 
 - **Duke 1922** assigns a service pistol. **Copy my weapon** uses your equipped weapon type. Draw it before opening F6. Close the panel to let the game load it. **Original weapon** restores the recruitment selection.
 - **Armor vest** adds 100 to maximum health on deployment. It does not refill continuously.

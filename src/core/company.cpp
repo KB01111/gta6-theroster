@@ -220,6 +220,28 @@ std::string Company::mutate(CompanyState& next, const Command& command, const Pl
         add_activity(next, now, message);
         return message;
     }
+    case Action::sell: {
+        const auto site = next.properties.find(command.property);
+        if (!def || site == next.properties.end() || !site->second.owned)
+            throw std::runtime_error("Property no longer owned");
+        if (next.patrol.home == def->id || next.patrol.checkpoint == def->id)
+            throw std::runtime_error("Finish or cancel the patrol first");
+        const auto amount = sale_price(*def, site->second.level);
+        if (amount != command.amount) throw std::runtime_error("Recheck the sale price");
+        if (next.treasury > balance_limit - amount) throw std::runtime_error("Treasury full");
+        for (auto& [id, member] : next.members) {
+            if (member.assigned_property_id != def->id) continue;
+            member.assigned_property_id.clear();
+            member.role = Role::bench;
+        }
+        next.properties.erase(site);
+        if (next.headquarters == def->id) next.headquarters.clear();
+        next.treasury += amount;
+        record_balance(next, now, amount, "Sold " + def->name);
+        auto message = "Sold " + def->name + " / +" + dollars(amount);
+        add_activity(next, now, message);
+        return message;
+    }
     case Action::work_shift: {
         if (!def || !def->coords_verified || !next.properties.contains(def->id) || !next.properties.at(def->id).owned)
             throw std::runtime_error("Buy the site first");

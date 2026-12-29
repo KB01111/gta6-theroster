@@ -12,7 +12,7 @@ enum class Action {
     deposit, withdraw, waypoint, settings, save, capture, place, status, prepare_unload,
     buy_base_here, set_headquarters, recruit_bodyguard, call_bodyguard,
     issue_pistol, copy_weapon, original_weapon, toggle_vest, assign_banshee, copy_car, ride_along,
-    buy_room, work_shift, list_room, remove_listing
+    buy_room, work_shift, list_room, remove_listing, sell
 };
 
 struct Command {

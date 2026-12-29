@@ -8,6 +8,8 @@ Walk into an accessible building off mission and open **Sites → Walk-in proper
 
 Open **Choose a first property** and highlight a site. Press **X** on the controller or **G** on the keyboard to set GPS. Check its daily net and price before funding the purchase. Choose **Assign guard** or **Assign manager** to hire someone nearby or transfer an existing member. Use the D-pad and A/B or arrows, Enter and Escape. F8 toggles escort duties and F11 prepares for reload.
 
+To give up a property, choose **Sell property** and review the offer. Confirming returns half the purchase and upgrade costs to your treasury. Your crew stays hired. You can buy the site again or remove a sold walk-in from **For sale**.
+
 Under **Crew → [member] → Gear & vehicle**, assign a service pistol, copy your equipped weapon, issue armor or pick a personal escort car. Stop on a clear road with bodyguards following to assemble the convoy.
 
 ## Gang & turf

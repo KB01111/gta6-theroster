@@ -91,6 +91,13 @@ Money upgrade_cost(const PropertyDef& def, int current_level) {
     return def.purchase_price * (current_level + 1) / 2;
 }
 
+Money sale_price(const PropertyDef& def, int current_level) {
+    Money invested = def.purchase_price;
+    for (int level = 1; level < std::min(current_level, def.max_level); ++level)
+        invested += upgrade_cost(def, level);
+    return invested / 2;
+}
+
 bool buy_property(CompanyState& state, const PropertyDef& def, Seconds now) {
     const auto existing = state.properties.find(def.id);
     if (!def.coords_verified || !valid_position(def.coords) || state.treasury < def.purchase_price ||

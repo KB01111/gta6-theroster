@@ -722,6 +722,70 @@ void staged_purchase() {
     CHECK(company.shutdown());
 }
 
+void property_sales() {
+    TempDirectory folder;
+    std::ofstream(folder.path / "properties.json") << starter_catalog;
+    const auto file = folder.path / "data/company.json";
+    auto def = walk_in_site(false, 1, {200, 320, 10, 0});
+    Catalog catalog{{def.id, def}};
+    CompanyState state;
+    state.sites[def.id] = def.coords;
+    state.treasury = 3000;
+    CHECK(buy_property(state, def, 1) && upgrade_property(state, def, 2));
+    CHECK(state.treasury == 0 && sale_price(def, 2) == 1500);
+    CHECK(recruit_member(state, candidate(7), 1, {}, 1));
+    CHECK(recruit_member(state, candidate(8), 1, {}, 2));
+    CHECK(assign_member(state, catalog, 1, Role::manager, def.id));
+    CHECK(assign_member(state, catalog, 2, Role::guard, def.id));
+    state.members.at(2).auto_duty = true;
+    state.patrol = {def.id, "laundromat", 0};
+    save_company(file, state);
+    MockGameBackend game;
+    Company company(game, folder.path);
+    PhoneMenu menu;
+    Seconds time = 1700000000;
+    auto tick = [&] { company.tick(++time); menu.sync(company); };
+    auto select = [&](std::string_view label) { choose(menu, label); tick(); };
+    menu.open(company);
+    tick();
+    Command sale;
+    sale.action = Action::sell;
+    sale.property = def.id;
+    sale.amount = 1500;
+    CHECK(company.commands().push(sale));
+    tick();
+    CHECK(company.snapshot()->state.treasury == 0 && company.snapshot()->state.headquarters == def.id);
+    CHECK(company.commands().push(Command{Action::cancel_patrol}));
+    tick();
+    sale.amount = 99999;
+    CHECK(company.commands().push(sale));
+    tick();
+    CHECK(company.snapshot()->state.treasury == 0);
+    select(def.name);
+    select("Sell property");
+    CHECK(menu.selection() == 0 && menu.rows().front().label == "Keep property");
+    select("Keep property");
+    CHECK(company.snapshot()->state.headquarters == def.id);
+    select("Sell property");
+    select("Confirm sale");
+    const auto saved = load_company(file);
+    CHECK(saved.source == LoadSource::primary && saved.state.headquarters.empty());
+    CHECK(saved.state.treasury == 1500 && saved.state.transactions.back().amount == 1500);
+    CHECK(saved.state.members.at(1).role == Role::bench && saved.state.members.at(2).auto_duty);
+    CHECK(saved.state.members.at(1).assigned_property_id.empty() && saved.state.members.at(2).assigned_property_id.empty());
+    CHECK(!saved.state.properties.contains(def.id) && saved.state.sites.at(def.id) == def.coords);
+    CHECK(std::ranges::any_of(game.markers, [&](const auto& pin) {
+        return pin.second.position == def.coords && pin.second.style == MarkerStyle::for_sale;
+    }));
+    sale.amount = 1500;
+    CHECK(company.commands().push(sale));
+    tick();
+    CHECK(company.snapshot()->state.treasury == 1500);
+    select("Buy $1,500");
+    CHECK(company.snapshot()->state.treasury == 0 && company.snapshot()->state.properties.at(def.id).level == 1);
+    CHECK(company.shutdown());
+}
+
 void walk_in_listings() {
     TempDirectory folder;
     std::ofstream(folder.path / "properties.json") << starter_catalog;
@@ -1161,6 +1225,7 @@ int main() {
     const std::array tests{std::pair{"persistence", &persistence}, std::pair{"recruitment", &recruitment},
                            std::pair{"walk-in properties", &walk_in_properties},
                            std::pair{"walk-in listings", &walk_in_listings},
+                           std::pair{"property sales", &property_sales},
                            std::pair{"patrol playthrough", &patrol_playthrough}, std::pair{"turf payday", &turf_payday},
                            std::pair{"auto duty", &auto_duty}, std::pair{"auto hiring", &auto_hiring},
                            std::pair{"streaming", &streaming}, std::pair{"economy", &economy},

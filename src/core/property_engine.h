@@ -17,6 +17,7 @@ void earn_xp(CompanyState&, MemberRecord&, std::uint64_t amount, Seconds now);
 bool valid_settings(const Settings& settings);
 int guard_slots(const PropertyDef&, int level);
 Money upgrade_cost(const PropertyDef&, int current_level);
+Money sale_price(const PropertyDef&, int current_level);
 bool buy_property(CompanyState&, const PropertyDef&, Seconds);
 bool upgrade_property(CompanyState&, const PropertyDef&, Seconds);
 bool select_racket(CompanyState&, const PropertyDef&, const std::string&, Seconds);
