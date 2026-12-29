@@ -12,6 +12,7 @@ namespace shellco {
 struct Player {
     EntityHandle handle{};
     Position position;
+    bool indoors{};
 };
 
 struct PedCandidate {

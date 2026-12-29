@@ -28,7 +28,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(MemberRecord, id, name, model, appearance, ou
     rank, xp, loyalty, wage_per_day, weapon_loadout, max_hp, armor, status, recovery_end_time, recruited_at_game_time, origin_note, kit, auto_duty)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(PropertyDef, id, name, category, coords, coords_verified, purchase_price,
     base_daily_income, base_upkeep, max_level, guard_slots_base, guard_slots_per_level, allows_manager, available_rackets, blip_style)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(PropertyState, owned, level, active_racket, manager_member_id, assigned_guard_ids, unpaid_cycles, control, patrolled)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(PropertyState, owned, level, active_racket, manager_member_id, assigned_guard_ids, unpaid_cycles, control, patrolled, shift_done)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Patrol, home, checkpoint, leg)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Transaction, time, amount, balance, description)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(ActivityEvent, time, message)
@@ -166,6 +166,7 @@ CompanyState decode_company(Json j) {
             !state.members.emplace(m.id, std::move(m)).second) invalid("member record");
     }
     for (auto entry : array(j, "properties", catalog_limit)) {
+        if (version < 7) entry["shift_done"] = false;
         if (version < 6) {
             entry["control"] = 0;
             entry["patrolled"] = false;

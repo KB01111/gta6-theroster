@@ -124,6 +124,7 @@ struct PropertyState {
     std::uint32_t unpaid_cycles{};
     int control{};
     bool patrolled{};
+    bool shift_done{};
 };
 
 struct Patrol {
@@ -161,7 +162,7 @@ struct Settings {
 };
 
 struct CompanyState {
-    static constexpr int schema_version = 6;
+    static constexpr int schema_version = 7;
     std::string name{config::name};
     Money treasury{};
     MemberId next_member_id{1};

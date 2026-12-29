@@ -43,7 +43,11 @@ Yellow pins show asking prices. A gold safehouse marks HQ. Other owned propertie
 
 Site figures show daily income minus upkeep, before company payroll. On an owned property, check the daily change beside each racket. If the wallet covers an upgrade shortfall, **Deposit** transfers exactly that amount. Select **Upgrade** separately to confirm the purchase.
 
-Open **Choose a first property** or **Sites** to see buildings sorted by price. **Browse bases** lists hideouts and owned businesses. All eight sites have fixed map pins. Use **Set waypoint** to visit. **Can fund** means the wallet covers the shortfall. Select **Deposit** to transfer that exact amount. For a larger purchase, **Deposit amount** lets you fund it in stages from the same page. Once the company can pay, the site shows **Ready**. Select **Buy** to complete the purchase. These are operating locations in the existing world, without new interiors.
+Open **Choose a first property** or **Sites** to see buildings sorted by price. **Browse bases** lists hideouts and owned businesses. All eight sites have fixed map pins. Use **Set waypoint** to visit. **Can fund** means the wallet covers the shortfall. Select **Deposit** to transfer that exact amount. For a larger purchase, **Deposit amount** lets you fund it in stages from the same page. Once the company can pay, the site shows **Ready**. Select **Buy** to complete the purchase. The eight fixed pins mark operating locations. Some have no accessible interior.
+
+**Sites → Walk-in properties** lets you buy up to 12 additional locations. Enter an accessible building on foot outside missions and look for **Interior detected**. Pick a spot near the door that you can return to. Choose **Buy hideout** ($1,500, $200/day before wages) or **Buy business** ($3,000, $500/day before wages). Deposit any shortfall first. Your saved pin marks where you stood. Keep walk-ins at least 25 m apart. The game controls door access, so avoid temporary locations.
+
+Return within 12 m of an owned pin and select **Sites → Owned → [property] → Work a shift**. Walk-ins also require you to be inside. Each shift adds $150 per level to the treasury and gives active staff there 20 XP. Each property gets one shift per payday.
 
 | Hideout | Purchase | Initial guard slots | Daily income before upkeep |
 | --- | ---: | ---: | ---: |
@@ -64,7 +68,7 @@ Choose **Post at HQ** on a bodyguard to switch them to guard duty. From the HQ p
 
 Open **Crew → [member] → Gear & vehicle** from the phone or F6. Use the D-pad and A to choose gear. B returns to that member. Assignments are free and saved per person. Members on the bench or away from your location receive their gear when they next appear.
 
-The gang and turf build upgrades older saves to schema 6 on the next save. Back up your company data before upgrading. Version 0.6.0 reads through schema 5 and cannot load a schema 6 save.
+Version 0.7.0 upgrades company saves to schema 7. Back up company data first. Restore the matching backup if you downgrade.
 
 - **Duke 1922** assigns a service pistol. **Copy my weapon** uses your equipped weapon type. Draw it before opening F6. Close the panel to let the game load it. **Original weapon** restores the recruitment selection.
 - **Armor vest** adds 100 to maximum health on deployment. It does not refill continuously.

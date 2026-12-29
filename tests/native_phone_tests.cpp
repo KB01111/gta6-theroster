@@ -191,6 +191,8 @@ int main() try {
     frame(VK_GAMEPAD_B);
     frame(VK_GAMEPAD_DPAD_RIGHT);
     frame(VK_GAMEPAD_DPAD_DOWN);
+    CHECK(shows("Walk-in properties"));
+    frame(VK_GAMEPAD_DPAD_DOWN);
     CHECK(shows("Coin Laundry") && shows("$1,000") && shows("X   Set GPS"));
     frame(VK_GAMEPAD_X);
     company.tick(104);
@@ -203,7 +205,7 @@ int main() try {
     frame();
     CHECK(shows("GPS to Coin Laundry"));
     for (int i = 0; i < 10; ++i) frame(VK_GAMEPAD_DPAD_DOWN);
-    CHECK(shows("9 / 9") && shows("Palm Estate") && shows("$50,000"));
+    CHECK(shows("10 / 10") && shows("Palm Estate") && shows("$50,000"));
     frame(VK_GAMEPAD_DPAD_RIGHT);
     CHECK(shows("For sale pins"));
     frame(VK_ESCAPE);

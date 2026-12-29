@@ -29,9 +29,18 @@ void PhoneMenu::open(Company& company) {
 void PhoneMenu::sync(const Company& company) {
     const auto next = company.snapshot();
     if (next == snapshot_) return;
+    const auto previous = snapshot_;
     snapshot_ = next;
     if (pending_) message_ = next->result;
+    const bool buying = pending_ && page_ == Page::walk_in && previous;
     pending_ = false;
+    if (buying) {
+        for (const auto& [id, def] : next->catalog)
+            if (id.starts_with("walkin-") && !previous->catalog.contains(id)) {
+                owned_filter_ = true;
+                return show(Page::property, 0, id);
+            }
+    }
     if ((page_ == Page::member || page_ == Page::equipment) && !snapshot_->state.members.contains(member_))
         return show(Page::list);
     if (page_ == Page::staff) {
@@ -96,6 +105,7 @@ std::string PhoneMenu::context() const {
     if (page_ == Page::assign_property) return "Choose a posting";
     if (page_ == Page::ledger) return "Transactions";
     if (page_ == Page::bases) return "Bases";
+    if (page_ == Page::walk_in) return "Walk-in properties";
     if (page_ == Page::property && snapshot_->catalog.contains(property_)) return snapshot_->catalog.at(property_).name;
     if ((page_ == Page::member || page_ == Page::equipment) && state.members.contains(member_))
         return state.members.at(member_).name;
@@ -354,6 +364,25 @@ void PhoneMenu::crew(const Snapshot& snapshot) {
 
 void PhoneMenu::properties(const Snapshot& snapshot) {
     const auto& state = snapshot.state;
+    if (page_ == Page::walk_in) {
+        if (snapshot.indoors) add("Interior detected", "Buy here / pin this spot");
+        else add("Enter a building", "On foot / outside missions");
+        for (bool business : {false, true}) {
+            const auto def = walk_in_site(business, 1, {});
+            auto buy = action(Action::buy_room);
+            buy.text = business ? "business" : "hideout";
+            command(business ? "Buy business" : "Buy hideout", buy,
+                    dollars(def.base_daily_income - def.base_upkeep) + "/day before wages");
+            rows_.back().value = dollars(def.purchase_price);
+            const auto need = def.purchase_price - state.treasury;
+            if (need > 0) {
+                auto deposit = action(Action::deposit);
+                deposit.amount = need;
+                command("Deposit " + dollars(need), deposit, "From wallet / then select Buy");
+            } else add("Fully funded", "Select Buy above to purchase");
+        }
+        return;
+    }
     if (page_ == Page::staff) {
         for (const auto& [id, member] : state.members) {
             if (member.status != Status::active || (member.role == pending_role_ && member.assigned_property_id == property_)) continue;
@@ -408,6 +437,12 @@ void PhoneMenu::properties(const Snapshot& snapshot) {
         }
         else {
             const auto& p = found->second;
+            if (def.coords_verified) {
+                if (p.shift_done) add("Shift complete", "Next shift after payday");
+                else command("Work a shift", property_command(Action::work_shift),
+                    def.id.starts_with("walkin-") ? "Inside / +20 staff XP" : "At pin / +20 staff XP");
+                if (!p.shift_done) rows_.back().value = "+" + dollars(150 * p.level);
+            }
             if (state.headquarters == property_) add("Base of operations", "Active HQ");
             else command("Make headquarters", property_command(Action::set_headquarters), "Move the HQ marker here");
             add("Level " + std::to_string(p.level) + " / " + std::to_string(def.max_level),
@@ -461,6 +496,7 @@ void PhoneMenu::properties(const Snapshot& snapshot) {
     }
     add(owned_filter_ ? "Owned" : "For sale", owned_filter_ ? "Show properties for sale" : "Show owned properties",
         [this] { owned_filter_ = !owned_filter_; refresh(); });
+    add("Walk-in properties", "Buy a building from inside", [this] { show(Page::walk_in); });
     std::vector<const PropertyDef*> sites;
     for (const auto& [id, def] : snapshot.catalog) sites.push_back(&def);
     std::ranges::stable_sort(sites, {}, &PropertyDef::purchase_price);
@@ -482,7 +518,7 @@ void PhoneMenu::properties(const Snapshot& snapshot) {
         if (def.coords_verified) rows_.back().destination = id;
         rows_.back().value = owned ? dollars(property_projection(state, def).net()) + "/day" : dollars(def.purchase_price);
     }
-    if (rows_.size() == 1) add(owned_filter_ ? "No owned properties" : "No properties for sale");
+    if (rows_.size() == 2) add(owned_filter_ ? "No owned properties" : "No properties for sale");
 }
 
 void PhoneMenu::settings(const Snapshot& snapshot) {

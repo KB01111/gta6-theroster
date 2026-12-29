@@ -31,6 +31,14 @@ Company::Company(IGameBackend& game, const std::filesystem::path& mod)
     state_ = std::move(loaded.state);
     try { catalog_ = load_catalog(mod / "properties.json"); }
     catch (const std::exception& e) { game_.warn(std::string("Property catalog unavailable: ") + e.what()); }
+    for (int n = 1; n <= walk_in_limit; ++n) {
+        for (bool business : {false, true}) {
+            const auto def = walk_in_site(business, n, {});
+            const auto owned = state_.properties.find(def.id);
+            if (state_.sites.contains(def.id) && owned != state_.properties.end() && owned->second.owned)
+                catalog_.emplace(def.id, def);
+        }
+    }
     for (const auto& [id, site] : state_.sites) {
         if (auto found = catalog_.find(id); found != catalog_.end()) {
             found->second.coords = site;
@@ -44,7 +52,7 @@ Company::Company(IGameBackend& game, const std::filesystem::path& mod)
 }
 
 void Company::publish() {
-    snapshot_.store(std::make_shared<const Snapshot>(Snapshot{state_, catalog_, project_day(state_, catalog_), wallet_, result_}));
+    snapshot_.store(std::make_shared<const Snapshot>(Snapshot{state_, catalog_, project_day(state_, catalog_), wallet_, result_, indoors_}));
 }
 
 bool Company::refresh_wallet(EntityHandle player, Seconds now) {
@@ -212,6 +220,25 @@ std::string Company::mutate(CompanyState& next, const Command& command, const Pl
         add_activity(next, now, message);
         return message;
     }
+    case Action::work_shift: {
+        if (!def || !def->coords_verified || !next.properties.contains(def->id) || !next.properties.at(def->id).owned)
+            throw std::runtime_error("Buy the site first");
+        auto& site = next.properties.at(def->id);
+        if (site.shift_done) throw std::runtime_error("Next shift after payday");
+        if (!valid_site(player.position) || distance_squared(player.position, def->coords) > 144)
+            throw std::runtime_error("Get within 12 m of the pin");
+        if (def->id.starts_with("walkin-") && !player.indoors) throw std::runtime_error("Go inside on foot first");
+        const Money reward = 150 * site.level;
+        if (next.treasury > balance_limit - reward) throw std::runtime_error("Treasury full");
+        site.shift_done = true;
+        next.treasury += reward;
+        for (auto& [id, member] : next.members)
+            if (member.status == Status::active && member.assigned_property_id == def->id)
+                earn_xp(next, member, 20, now);
+        record_balance(next, now, reward, "Shift / " + def->name);
+        add_activity(next, now, def->name + " shift +" + dollars(reward));
+        return "Shift complete / +" + dollars(reward);
+    }
     case Action::upgrade:
         if (def) {
             const auto site = next.properties.find(def->id);
@@ -376,6 +403,32 @@ void Company::execute(const Command& command, const Player& player, Seconds now,
     case Action::withdraw:
         run_transfer(command, player.handle, now);
         return;
+    case Action::buy_room: {
+        if (!player.indoors || !valid_site(player.position)) throw std::runtime_error("Enter an interior on foot off mission");
+        const bool business = command.text == "business";
+        if (!business && command.text != "hideout") throw std::runtime_error("Choose a property type");
+        for (const auto& [id, site] : catalog_)
+            if (id.starts_with("walkin-") && distance_squared(site.coords, player.position) < 625)
+                throw std::runtime_error("Another walk-in is within 25 m");
+        int n = 1;
+        while (n <= walk_in_limit && (catalog_.contains(walk_in_site(false, n, {}).id) ||
+                                     catalog_.contains(walk_in_site(true, n, {}).id))) ++n;
+        if (n > walk_in_limit || catalog_.size() >= catalog_limit || state_.sites.size() >= catalog_limit ||
+            state_.properties.size() >= catalog_limit) throw std::runtime_error("Property limit reached");
+        const auto site = walk_in_site(business, n, player.position);
+        auto next = state_;
+        if (!buy_property(next, site, now)) throw std::runtime_error("Deposit more funds first");
+        next.sites[site.id] = site.coords;
+        auto placed = catalog_;
+        placed.emplace(site.id, site);
+        dispatch_crew(next, placed, now);
+        save_company(save_path_, next);
+        state_ = std::move(next);
+        catalog_ = std::move(placed);
+        dirty_ = false;
+        result_ = "Purchased " + site.name;
+        return;
+    }
     case Action::capture:
         result_ = "Recorded " + capture_property(draft_path_, player.position, now);
         return;
@@ -484,7 +537,8 @@ void Company::tick(Seconds now) {
     }
     const auto player = game_.player();
     if (!player) {
-        if (refresh_wallet(0, now) || !commands.empty()) {
+        if (refresh_wallet(0, now) || !commands.empty() || indoors_) {
+            indoors_ = false;
             result_ = "Waiting for a story player";
             if (!commands.empty()) game_.notify(result_);
             publish();
@@ -502,6 +556,10 @@ void Company::tick(Seconds now) {
     const auto previous_payday = state_.last_payday;
     const auto payday = tick_economy(state_, catalog_, clock ? ClockSource::game : ClockSource::wall, clock.value_or(now), now);
     bool changed = initial_dispatch || previous_source != state_.clock_source || previous_payday != state_.last_payday;
+    if (indoors_ != player->indoors) {
+        indoors_ = player->indoors;
+        changed = true;
+    }
     if (payday.cycles) game_.notify(state_.activity.back().message);
     if (recover_members(state_, now)) {
         game_.notify(state_.activity.back().message);

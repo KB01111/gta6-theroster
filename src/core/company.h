@@ -15,6 +15,7 @@ struct Snapshot {
     DailyProjection daily;
     std::optional<Money> wallet;
     std::string result;
+    bool indoors{};
 };
 
 class Company {
@@ -50,6 +51,7 @@ private:
     bool dispatched_{};
     bool warned_clock_{};
     std::optional<Money> wallet_;
+    bool indoors_{};
     std::optional<Money> expected_wallet_;
     EntityHandle wallet_owner_{};
     std::optional<Seconds> last_wallet_read_;

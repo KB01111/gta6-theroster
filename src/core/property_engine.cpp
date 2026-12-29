@@ -4,6 +4,16 @@
 #include <limits>
 
 namespace shellco {
+
+PropertyDef walk_in_site(bool business, int number, Position coords) {
+    const auto suffix = std::to_string(number);
+    return {(business ? "walkin-shop-" : "walkin-base-") + suffix,
+            (business ? "Local Business " : "Safehouse ") + suffix,
+            business ? Category::front_business : Category::hideout, coords, true,
+            business ? 3000 : 1500, business ? 650 : 300, business ? 150 : 100,
+            4, business ? 1 : 2, 1, true, {"protection", "hospitality"}, "category"};
+}
+
 namespace {
 
 int racket_bonus(std::string_view racket) {
@@ -180,6 +190,7 @@ Payday tick_economy(CompanyState& state, const Catalog& catalog, ClockSource sou
                              (missed ? " / Unpaid crew" : " / No guard"));
             }
             property.patrolled = false;
+            property.shift_done = false;
             if (!missed) property.unpaid_cycles = 0;
             else if (property.unpaid_cycles != std::numeric_limits<std::uint32_t>::max()) ++property.unpaid_cycles;
         }

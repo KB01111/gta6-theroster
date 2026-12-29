@@ -10,7 +10,7 @@ class PhoneMenu {
 public:
     enum class Button { up, down, left, right, select, back, erase, character, append, route };
     enum class View : unsigned { overview, crew, properties, settings };
-    enum class Page { list, member, equipment, property, assign_property, staff, ledger, bases, gang };
+    enum class Page { list, member, equipment, property, assign_property, staff, ledger, bases, gang, walk_in };
     struct Row {
         std::string label;
         std::string detail;

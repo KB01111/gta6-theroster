@@ -137,7 +137,10 @@ std::optional<Player> ViceHookBackend::player() {
         player_ped_ = ped;
         current_player_ = next_entity_++;
     }
-    return Player{current_player_, coords};
+    const auto room = INTERIOR::GET_INTERIOR_FROM_ENTITY(ped);
+    const bool inside = room && INTERIOR::IS_VALID_INTERIOR(room) &&
+        !exists(PED::GET_VEHICLE_PED_IS_USING(ped, FALSE)) && (!phone_ || !phone_->mission_active());
+    return Player{current_player_, coords, inside};
 }
 
 std::optional<PedCandidate> ViceHookBackend::recruit_target(const Player& player, std::span<const EntityHandle> known) {

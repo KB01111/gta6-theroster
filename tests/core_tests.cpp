@@ -348,7 +348,7 @@ void property_sites() {
         CHECK(field != std::string::npos);
         legacy.erase(field, legacy.find(',', field) - field + 1);
     }
-    const auto version = legacy.find("\"schema_version\": 6");
+    const auto version = legacy.find("\"schema_version\": 7");
     CHECK(version != std::string::npos);
     legacy[version + 18] = '2';
     std::ofstream(path, std::ios::trunc) << legacy;
@@ -590,7 +590,7 @@ void crew_equipment() {
     // A real v4 record has no kit. It must keep its original weapon on migration.
     const auto path = folder.path / "data/company.json";
     auto legacy = std::string(std::istreambuf_iterator<char>(std::ifstream(path).rdbuf()), {});
-    legacy.at(legacy.find("\"schema_version\": 6") + 18) = '4';
+    legacy.at(legacy.find("\"schema_version\": 7") + 18) = '4';
     const std::string duty = "\"auto_duty\": false,";
     CHECK(legacy.find(duty) != std::string::npos);
     legacy.erase(legacy.find(duty), duty.size());
@@ -668,12 +668,12 @@ void intermittent_wallet() {
     CHECK(menu.selection() == index && menu.rows()[index].label == "Deposit");
     CHECK(menu.rows()[index+1].label == "Withdraw");
     choose(menu, "Choose a first property");
-    CHECK(menu.rows()[1].detail.find("Can fund") != std::string::npos);
+    CHECK(menu.rows()[2].detail.find("Can fund") != std::string::npos);
     game.current_player.reset();
     tick(103);
-    CHECK(menu.rows()[1].detail.find("Can fund") != std::string::npos);
+    CHECK(menu.rows()[2].detail.find("Can fund") != std::string::npos);
     tick(108);
-    CHECK(!company.snapshot()->wallet && menu.rows()[1].detail.find("Check wallet") != std::string::npos);
+    CHECK(!company.snapshot()->wallet && menu.rows()[2].detail.find("Check wallet") != std::string::npos);
     game.current_player = Player{1, {1, 1, 1, 0}};
     game.wallet_offline = false;
     tick(109);
@@ -722,6 +722,80 @@ void staged_purchase() {
     CHECK(company.shutdown());
 }
 
+void walk_in_properties() {
+    TempDirectory folder;
+    std::ofstream(folder.path / "properties.json") << starter_catalog;
+    MockGameBackend game;
+    game.cash = 6000;
+    game.current_player->position = {305, 230, 15, 0};
+    const auto home = game.current_player->position;
+    CompanyState initial;
+    auto* volunteer = recruit_member(initial, candidate(7), 1, {}, 1);
+    volunteer->auto_duty = true;
+    volunteer->xp = 80;
+    save_company(folder.path / "data/company.json", initial);
+    Company company(game, folder.path);
+    PhoneMenu menu;
+    using Button = PhoneMenu::Button;
+    Seconds time = 1700000000;
+    auto tick = [&] { company.tick(++time); menu.sync(company); };
+    auto select = [&](std::string_view label) { choose(menu, label); tick(); };
+    menu.open(company);
+    tick();
+    select("Choose a first property");
+    select("Walk-in properties");
+    select("Deposit $1,500");
+    select("Buy hideout");
+    CHECK(company.snapshot()->state.treasury == 1500 && company.snapshot()->catalog.size() == 8);
+    game.current_player->indoors = true;
+    select("Buy business");
+    CHECK(menu.rows().front().label == "Interior detected");
+    CHECK(company.snapshot()->state.treasury == 1500);
+    select("Buy hideout");
+    CHECK(company.snapshot()->state.headquarters == "walkin-base-1" && game.markers.size() == 9);
+    select("Set waypoint");
+    CHECK(game.destination == home);
+    game.current_player->indoors = false;
+    select("Work a shift");
+    CHECK(company.snapshot()->state.treasury == 0);
+    game.current_player->indoors = true;
+    game.current_player->position.x += 13;
+    select("Work a shift");
+    CHECK(company.snapshot()->state.treasury == 0);
+    game.current_player->position = home;
+    select("Work a shift");
+    CHECK(company.snapshot()->state.treasury == 150);
+    CHECK(company.snapshot()->state.members.at(1).rank == 2);
+    Command repeat;
+    repeat.action = Action::work_shift;
+    repeat.property = "walkin-base-1";
+    CHECK(company.commands().push(repeat));
+    tick();
+    CHECK(company.snapshot()->state.treasury == 150 && company.snapshot()->state.members.at(1).xp == 100);
+    CHECK(menu.input(Button::back));
+    select("Walk-in properties");
+    select("Deposit $2,850");
+    select("Buy business");
+    CHECK(company.snapshot()->state.treasury == 3000 && game.markers.size() == 9);
+    game.current_player->position.x += 50;
+    select("Buy business");
+    CHECK(company.snapshot()->state.treasury == 0 && game.markers.size() == 10);
+    CHECK(company.shutdown());
+    Company resumed(game, folder.path);
+    resumed.tick(++time);
+    CHECK(resumed.snapshot()->catalog.at("walkin-base-1").coords == home);
+    CHECK(resumed.snapshot()->catalog.at("walkin-shop-2").coords == game.current_player->position);
+    CHECK(resumed.snapshot()->state.properties.at("walkin-base-1").shift_done);
+    game.current_player->position = home;
+    CHECK(resumed.commands().push(repeat));
+    resumed.tick(++time);
+    CHECK(resumed.snapshot()->state.treasury == 0);
+    *game.clock += day;
+    resumed.tick(++time);
+    CHECK(!resumed.snapshot()->state.properties.at("walkin-base-1").shift_done);
+    CHECK(resumed.shutdown());
+}
+
 void fixed_sites_and_controller() {
     TempDirectory folder;
     std::ofstream(folder.path / "properties.json") << starter_catalog;
@@ -751,7 +825,7 @@ void fixed_sites_and_controller() {
             if (id != other) CHECK(distance_squared(def.coords, site.coords) >= 100);
     }
     select("Choose a first property");
-    CHECK(menu.rows().at(1).label == "Coin Laundry");
+    CHECK(menu.rows().at(2).label == "Coin Laundry");
     select("Coin Laundry");
     CHECK(std::ranges::none_of(menu.rows(), [](const auto& row) { return row.label == "Set entrance here"; }));
     select("Set waypoint");
@@ -1011,6 +1085,7 @@ void phone_playthrough() {
 
 int main() {
     const std::array tests{std::pair{"persistence", &persistence}, std::pair{"recruitment", &recruitment},
+                           std::pair{"walk-in properties", &walk_in_properties},
                            std::pair{"patrol playthrough", &patrol_playthrough}, std::pair{"turf payday", &turf_payday},
                            std::pair{"auto duty", &auto_duty}, std::pair{"auto hiring", &auto_hiring},
                            std::pair{"streaming", &streaming}, std::pair{"economy", &economy},

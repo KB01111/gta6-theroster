@@ -6,6 +6,9 @@
 
 namespace shellco {
 
+inline constexpr int walk_in_limit = 12;
+PropertyDef walk_in_site(bool business, int number, Position coords);
+
 const PropertyDef* patrol_checkpoint(const Catalog&, const PropertyDef& home, int respect);
 int respect_tier(int respect);
 Money patrol_reward(int respect);
