@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <tuple>
 
 namespace shellco {
 namespace {
@@ -68,11 +69,81 @@ bool assign_member(CompanyState& state, const Catalog& catalog, MemberId id, Rol
         if (role == Role::manager && (!def->second.allows_manager || (p.manager_member_id && p.manager_member_id != id))) return false;
     }
     unassign(state, member);
+    member.auto_duty = false;
     member.role = role;
     member.assigned_property_id = property_role ? property_id : "";
     if (role == Role::guard) property->second.assigned_guard_ids.push_back(id);
     if (role == Role::manager) property->second.manager_member_id = id;
     return true;
+}
+
+bool dispatch_crew(CompanyState& state, const Catalog& catalog, Seconds now) {
+    // Reserve fixed orders first. Downed volunteers relinquish their post until recovery.
+    struct Volunteer {
+        MemberRecord* member;
+        Role previous;
+        std::string site;
+    };
+    std::vector<Volunteer> pool;
+    for (auto& [id, member] : state.members) {
+        if (!member.auto_duty || member.status == Status::dead) continue;
+        pool.push_back({&member, member.role, member.assigned_property_id});
+        unassign(state, member);
+        member.role = Role::bench;
+        member.assigned_property_id.clear();
+    }
+    if (pool.empty()) return false;
+
+    auto fill = [&](Role role, const std::string& site) {
+        auto score = [&](const Volunteer& v) {
+            const auto& m = *v.member;
+            const bool armed = m.kit.weapon || !m.weapon_loadout.empty();
+            return std::tuple{v.previous == role && v.site == site,
+                              role == Role::manager ? !armed : armed, m.rank, m.loyalty};
+        };
+        Volunteer* best = nullptr;
+        for (auto& v : pool) {
+            if (v.member->status != Status::active || v.member->role != Role::bench) continue;
+            if (!best || score(v) > score(*best)) best = &v;
+        }
+        if (!best || !assign_member(state, catalog, best->member->id, role, site)) return false;
+        best->member->auto_duty = true;
+        return true;
+    };
+
+    std::vector<const PropertyDef*> sites;
+    for (const auto& [id, def] : catalog) {
+        const auto p = state.properties.find(id);
+        if (def.coords_verified && p != state.properties.end() && p->second.owned) sites.push_back(&def);
+    }
+    // Cover profitable sites first, then spread security before doubling up.
+    std::ranges::stable_sort(sites, [&](const auto* a, const auto* b) {
+        return property_projection(state, *a).income > property_projection(state, *b).income;
+    });
+    for (const auto* def : sites) {
+        if (def->allows_manager && !state.properties.at(def->id).manager_member_id && def->base_daily_income)
+            fill(Role::manager, def->id);
+    }
+    for (const auto* def : sites) {
+        if (state.properties.at(def->id).assigned_guard_ids.empty()) fill(Role::guard, def->id);
+    }
+    while (squad_size(state) < state.settings.max_active_squad && fill(Role::squad, {})) {}
+    for (const auto* def : sites) {
+        while (fill(Role::guard, def->id)) {}
+    }
+
+    bool changed = false;
+    for (const auto& v : pool) {
+        const auto& m = *v.member;
+        if (m.role == v.previous && m.assigned_property_id == v.site) continue;
+        changed = true;
+        if (m.status != Status::active) continue;
+        std::string duty = m.role == Role::squad ? "on escort" : "on standby";
+        if (!m.assigned_property_id.empty())
+            duty = (m.role == Role::manager ? "managing " : "guarding ") + catalog.at(m.assigned_property_id).name;
+        add_activity(state, now, "Auto: " + m.name + " " + duty);
+    }
+    return changed;
 }
 
 bool dismiss_member(CompanyState& state, MemberId id) {

@@ -83,8 +83,20 @@ DailyProjection property_projection(const CompanyState& state, const PropertyDef
     const auto selected = preview_racket.value_or(property.active_racket);
     const int racket = std::ranges::find(def.available_rackets, selected) == def.available_rackets.end()
         ? 0 : racket_bonus(selected);
-    const int manager = active_manager(state, def, property) ? 15 : 0;
-    result.income = def.base_daily_income * (100 + 50 * level) * (100 + racket) * (100 + manager) / 1'000'000;
+    int staff = 0;
+    if (active_manager(state, def, property))
+        staff = 15 + std::min(10, state.members.at(property.manager_member_id).rank - 1);
+    if (racket) {
+        int security = 0;
+        for (auto id : property.assigned_guard_ids) {
+            const auto guard = state.members.find(id);
+            if (guard != state.members.end() && guard->second.status == Status::active &&
+                guard->second.role == Role::guard && guard->second.assigned_property_id == def.id)
+                security += 5 + (guard->second.rank - 1);
+        }
+        staff += std::min(10, security);
+    }
+    result.income = def.base_daily_income * (100 + 50 * level) * (100 + racket) * (100 + staff) / 1'000'000;
     result.upkeep = def.base_upkeep * (100 + 25 * level) / 100;
     return result;
 }
@@ -134,7 +146,10 @@ Payday tick_economy(CompanyState& state, const Catalog& catalog, ClockSource sou
             if (missed || member.role == Role::bench) continue;
             if (member.xp <= std::numeric_limits<std::uint64_t>::max() - 10) member.xp += 10;
             const auto earned_rank = 1 + static_cast<int>(std::min<std::uint64_t>(99, member.xp / 100));
-            member.rank = std::max(member.rank, earned_rank);
+            if (earned_rank > member.rank) {
+                member.rank = earned_rank;
+                add_activity(state, event_time, member.name + " promoted to rank " + std::to_string(member.rank));
+            }
         }
     }
     add_activity(state, event_time, result.missed ? "Payroll shortfall. Crew loyalty fell" :

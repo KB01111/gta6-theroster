@@ -150,7 +150,8 @@ std::optional<PedCandidate> ViceHookBackend::recruit_target(const Player& player
     std::erase_if(released_ambient_, [](const auto ped) { return !exists(ped) || dead(ped); });
     auto candidate = [&](Entity ped) -> std::optional<PedCandidate> {
         if (ped == player_ped_ || !exists(ped) || !ENTITY::IS_ENTITY_A_PED(ped) || !PED::IS_PED_HUMAN(ped) ||
-            PED::IS_PED_A_PLAYER(ped) || dead(ped) || ENTITY::IS_ENTITY_A_MISSION_ENTITY(ped)) return std::nullopt;
+            PED::IS_PED_A_PLAYER(ped) || dead(ped) || ENTITY::IS_ENTITY_A_MISSION_ENTITY(ped) ||
+            PED::IS_PED_IN_COMBAT(ped, player_ped_)) return std::nullopt;
         if (std::ranges::find(released_ambient_, ped) != released_ambient_.end() || std::ranges::any_of(known, [&](EntityHandle id) {
             const auto entry = peds_.find(id);
             return entry != peds_.end() && entry->second.ped == ped;
@@ -183,19 +184,22 @@ std::optional<PedCandidate> ViceHookBackend::recruit_target(const Player& player
     const auto origin = vector(player.position);
     std::array<Entity, 32> nearby{};
     const auto count = worldGetNear(VH_WORLD_PEDS, &origin, 18.f, nearby.data(), static_cast<int>(nearby.size()));
-    for (int i = 0; i < std::min(count, static_cast<int>(nearby.size())); ++i)
-        if (auto result = candidate(nearby[i])) return result;
 #endif
-    std::optional<PedCandidate> nearest;
-    double best = 18 * 18 + 1;
-    for (const auto offset : scan_offsets) {
-        const auto ped = nearest_ped(player.position, offset);
-        if (const auto result = candidate(ped)) {
-            const auto distance = distance_squared(position(ped), player.position);
-            if (distance < best) { nearest = result; best = distance; }
-        }
-    }
-    return nearest;
+    // Rank before capturing equipment and outfit data. The world query need not be sorted.
+    std::vector<std::pair<double, Entity>> options;
+    auto consider = [&](Entity ped) {
+        if (!exists(ped) || std::ranges::any_of(options, [&](const auto& item) { return item.second == ped; })) return;
+        const auto coords = position(ped);
+        if (valid_position(coords)) options.emplace_back(distance_squared(coords, player.position), ped);
+    };
+#ifndef SHELLCO_VISE
+    for (int i = 0; i < std::min(count, static_cast<int>(nearby.size())); ++i) consider(nearby[i]);
+#endif
+    for (const auto offset : scan_offsets) consider(nearest_ped(player.position, offset));
+    std::ranges::stable_sort(options, {}, &std::pair<double, Entity>::first);
+    for (const auto& option : options)
+        if (auto result = candidate(option.second)) return result;
+    return std::nullopt;
 }
 
 EntityState ViceHookBackend::entity_state(EntityHandle id) {
@@ -373,6 +377,7 @@ bool ViceHookBackend::apply_role(EntityHandle id, const MemberRecord& member, co
     auto& entry = peds_.at(id);
     if (entry.car.valid()) release_car(entry);
     entry.guard = member.role == Role::guard;
+    entry.workplace = member.assigned_property_id;
     entry.threat = {};
     if (entry.guard) entry.post = position(entry.ped);
     ally(entry.ped);
@@ -390,8 +395,15 @@ void ViceHookBackend::defend(PedEntry& guard, Position center, bool enabled) {
             PED::IS_PED_A_PLAYER(target) || !PED::IS_PED_HUMAN(target) || dead(target) ||
             ENTITY::IS_ENTITY_A_MISSION_ENTITY(target)) return false;
         const auto target_position = position(target);
-        return valid_position(target_position) && distance_squared(target_position, center) < 18 * 18 &&
-               (PED::IS_PED_IN_COMBAT(target, guard.ped) || PED::IS_PED_IN_COMBAT(target, player_ped_));
+        if (!valid_position(target_position) || distance_squared(target_position, center) >= 18 * 18) return false;
+        if (PED::IS_PED_IN_COMBAT(target, guard.ped) || PED::IS_PED_IN_COMBAT(target, player_ped_)) return true;
+        // Protect coworkers at this post or fellow escorts, including an unarmed manager.
+        for (const auto& [id, ally] : peds_) {
+            if (!ally.owned || ally.ped == guard.ped || ally.ped == target) continue;
+            if (guard.guard ? ally.workplace != guard.workplace : !ally.in_group) continue;
+            if (entity_state(id) == EntityState::alive && PED::IS_PED_IN_COMBAT(target, ally.ped)) return true;
+        }
+        return false;
     };
     if (guard.threat.valid()) {
         if (enabled && hostile(guard.threat)) return;

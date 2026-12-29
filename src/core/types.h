@@ -95,6 +95,7 @@ struct MemberRecord {
     Seconds recruited_at_game_time{};
     std::string origin_note;
     CrewKit kit;
+    bool auto_duty{};
 };
 
 struct PropertyDef {

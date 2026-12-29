@@ -95,6 +95,63 @@ void recruitment() {
     CHECK(dismiss_member(state, 2) && !state.properties.at(def.id).manager_member_id);
 }
 
+void auto_duty() {
+    CompanyState state;
+    state.settings.max_active_squad = 1;
+    state.treasury = 10000;
+    auto hq = building();
+    auto club = building();
+    club.id = "club";
+    club.base_daily_income = 3000;
+    Catalog catalog{{hq.id, hq}, {club.id, club}};
+    CHECK(buy_property(state, hq, 1));
+    for (int i = 0; i < 4; ++i) {
+        auto recruit = candidate(10 + i);
+        if (!i) recruit.equipped_weapon = service_pistol;
+        recruit_member(state, recruit, 1, {}, 1)->auto_duty = true;
+    }
+    CHECK(dispatch_crew(state, catalog, 2));
+    CHECK(state.members.at(1).role == Role::guard);
+    CHECK(state.members.at(2).role == Role::manager);
+    CHECK(state.members.at(3).role == Role::squad);
+    CHECK(state.members.at(4).role == Role::bench);
+    const auto events = state.activity.size();
+    CHECK(!dispatch_crew(state, catalog, 3) && state.activity.size() == events);
+    CHECK(select_racket(state, hq, "protection", 4));
+    CHECK(property_projection(state, hq).income == 2250);
+    state.members.at(2).xp = 90;
+    tick_economy(state, catalog, ClockSource::game, 1, 4);
+    tick_economy(state, catalog, ClockSource::game, day + 1, 5);
+    CHECK(state.members.at(2).rank == 2 && property_projection(state, hq).income == 2268);
+    mark_downed(state, state.members.at(1), 6);
+    CHECK(property_projection(state, hq).income == 2175);
+    CHECK(dispatch_crew(state, catalog, 6));
+    CHECK(state.members.at(1).role == Role::bench);
+    CHECK(state.properties.at(hq.id).assigned_guard_ids.size() == 1 && squad_size(state) == 1);
+    CHECK(recover_members(state, 400));
+    CHECK(upgrade_property(state, hq, 401));
+    CHECK(dispatch_crew(state, catalog, 401));
+    CHECK(state.properties.at(hq.id).assigned_guard_ids.size() == 2);
+    state.members.at(2).rank = 100;
+    state.members.at(1).rank = 100;
+    CHECK(property_projection(state, hq).income == 3796);
+    CHECK(select_racket(state, hq, "", 401));
+    CHECK(property_projection(state, hq).income == 2812);
+    CHECK(assign_member(state, catalog, 2, Role::manager, hq.id));
+    CHECK(!state.members.at(2).auto_duty);
+    CHECK(buy_property(state, club, 402));
+    CHECK(dispatch_crew(state, catalog, 402));
+    CHECK(state.properties.at(hq.id).manager_member_id == 2);
+    CHECK(state.properties.at(club.id).manager_member_id != 0 && squad_size(state) == 0);
+    CHECK(state.properties.at(club.id).assigned_guard_ids.size() == 1);
+    CHECK(state.properties.at(hq.id).assigned_guard_ids.size() == 1);
+    TempDirectory folder;
+    save_company(folder.path / "company.json", state);
+    auto restored = load_company(folder.path / "company.json");
+    CHECK(restored.source == LoadSource::primary && restored.state.members.at(1).auto_duty);
+    CHECK(!restored.state.members.at(2).auto_duty && !dispatch_crew(restored.state, catalog, 403));
+}
+
 void streaming() {
     CompanyState state;
     auto def = building();
@@ -318,6 +375,40 @@ void choose(PhoneMenu& menu, std::string_view label) {
     CHECK(menu.input(PhoneMenu::Button::select));
 }
 
+void auto_hiring() {
+    TempDirectory folder;
+    std::ofstream(folder.path / "properties.json") << starter_catalog;
+    MockGameBackend game;
+    game.target = candidate(7);
+    game.entities[7] = EntityState::alive;
+    Company company(game, folder.path);
+    PhoneMenu menu;
+    Seconds time = 100;
+    auto select = [&](std::string_view label) {
+        choose(menu, label);
+        company.tick(++time);
+        menu.sync(company);
+    };
+    menu.open(company);
+    CHECK(menu.input(PhoneMenu::Button::right));
+    CHECK(std::ranges::any_of(menu.rows(), [](const auto& row) {
+        return row.label == "Hire for auto duty" && row.detail == "Bodyguard / -$100 net/day";
+    }));
+    CHECK(company.snapshot()->state.members.empty());
+    select("Hire for auto duty");
+    CHECK(company.snapshot()->state.members.at(1).auto_duty);
+    CHECK(game.escorts.size() == 1);
+    select("Riley 1");
+    select("Lock current duty");
+    CHECK(!company.snapshot()->state.members.at(1).auto_duty);
+    select("Enable auto duty");
+    select("Assign Bench");
+    CHECK(!company.snapshot()->state.members.at(1).auto_duty && game.escorts.empty());
+    select("Enable auto duty");
+    CHECK(game.escorts.size() == 1);
+    CHECK(company.shutdown());
+}
+
 void crew_equipment() {
     TempDirectory folder;
     std::ofstream(folder.path / "properties.json") << starter_catalog;
@@ -386,12 +477,16 @@ void crew_equipment() {
     const auto path = folder.path / "data/company.json";
     auto legacy = std::string(std::istreambuf_iterator<char>(std::ifstream(path).rdbuf()), {});
     legacy.at(legacy.find("\"schema_version\": 5") + 18) = '4';
+    const std::string duty = "\"auto_duty\": false,";
+    CHECK(legacy.find(duty) != std::string::npos);
+    legacy.erase(legacy.find(duty), duty.size());
     const auto start = legacy.find("\"kit\": {");
     CHECK(start != std::string::npos);
     legacy.erase(start, legacy.find("},", start) + 2 - start);
     std::ofstream(path, std::ios::trunc) << legacy;
     const auto migrated = load_company(path);
     CHECK(migrated.source == LoadSource::primary && migrated.state.members.at(1).kit == CrewKit{});
+    CHECK(!migrated.state.members.at(1).auto_duty);
     CHECK(migrated.state.members.at(1).weapon_loadout.front() == 55);
 }
 
@@ -802,6 +897,7 @@ void phone_playthrough() {
 
 int main() {
     const std::array tests{std::pair{"persistence", &persistence}, std::pair{"recruitment", &recruitment},
+                           std::pair{"auto duty", &auto_duty}, std::pair{"auto hiring", &auto_hiring},
                            std::pair{"streaming", &streaming}, std::pair{"economy", &economy},
                            std::pair{"blips", &blips}, std::pair{"queue threads", &queue_threads},
                            std::pair{"company commands", &company_commands}, std::pair{"property sites", &property_sites},

@@ -238,6 +238,10 @@ void PhoneMenu::crew(const Snapshot& snapshot) {
                 post.property = state.headquarters;
                 command("Post at HQ", post, "Switch to base guard duty");
             }
+            auto duty = action(Action::toggle_auto);
+            duty.member = member_;
+            command(member.auto_duty ? "Lock current duty" : "Enable auto duty", duty,
+                    member.auto_duty ? "Stop automatic transfers" : "Manage, guard, then escort");
             add("Set daily wage", dollars(member.wage_per_day), [this, id = member_] {
                 auto cmd = action(Action::wage);
                 cmd.member = id;
@@ -267,18 +271,33 @@ void PhoneMenu::crew(const Snapshot& snapshot) {
     }
     const auto count = squad_size(state);
     const auto capacity = std::to_string(count) + " / " + std::to_string(state.settings.max_active_squad);
-    command("Hire bodyguard", action(Action::recruit_bodyguard), "Recruit nearby and follow");
+    command("Hire bodyguard", action(Action::recruit_bodyguard), "Follow you / $100 a day");
     command(state.settings.squad_follow ? "Hold position" : "Follow me", action(Action::toggle_follow), "Bodyguards " + capacity);
     auto protection = action(Action::settings);
     protection.settings = state.settings;
     protection.settings.protect_player = !state.settings.protect_player;
     command("Protect me", protection, yes(state.settings.protect_player));
     command("Recruit nearby", action(Action::recruit), count < state.settings.max_active_squad ? "Join bodyguards" : "Join bench");
+    if (state.members.size() < roster_limit) {
+        // Preview the same assignment and payroll rules without adopting a world entity.
+        auto preview = state;
+        auto& hire = preview.members[preview.next_member_id];
+        hire.id = preview.next_member_id;
+        hire.auto_duty = true;
+        dispatch_crew(preview, snapshot.catalog, 0);
+        const auto delta = project_day(preview, snapshot.catalog).net() - snapshot.daily.net();
+        std::string duty = role_names.at(static_cast<std::size_t>(hire.role));
+        if (!hire.assigned_property_id.empty()) duty += " / " + snapshot.catalog.at(hire.assigned_property_id).name;
+        command("Hire for auto duty", action(Action::recruit_auto), duty + " / " +
+                (delta > 0 ? "+" : "") + dollars(delta) + " net/day");
+    } else {
+        add("Roster full", "Dismiss a member before hiring");
+    }
     for (const auto& [id, member] : state.members) {
         const auto status = status_names.at(static_cast<std::size_t>(member.status));
         const auto role = role_names.at(static_cast<std::size_t>(member.role));
         const auto post = snapshot.catalog.find(member.assigned_property_id);
-        std::string detail = std::string(status) + " / " + role;
+        std::string detail = std::string(status) + (member.auto_duty ? " / Auto " : " / ") + role;
         if (post != snapshot.catalog.end()) detail += " / " + post->second.name;
         add(member.name, detail, [this, id] { show(Page::member, id); }, member.loyalty);
         rows_.back().value = std::to_string(member.loyalty) + "%";
@@ -300,7 +319,7 @@ void PhoneMenu::properties(const Snapshot& snapshot) {
         auto hire = action(Action::recruit);
         hire.role = pending_role_;
         hire.property = property_;
-        command(pending_role_ == Role::guard ? "Recruit a guard" : "Recruit a manager", hire, "Hire nearby and assign here");
+        command(pending_role_ == Role::guard ? "Recruit a guard" : "Recruit a manager", hire, "Hire nearby / $100 a day");
         return;
     }
     if (page_ == Page::property) {
@@ -357,11 +376,11 @@ void PhoneMenu::properties(const Snapshot& snapshot) {
                     command("Deposit " + dollars(need), deposit, "Fund upgrade / then select Upgrade");
                 }
             }
-            if (def.allows_manager && !p.manager_member_id) add("Assign manager", "+15% income while active", [this, id = property_] {
+            if (def.allows_manager && !p.manager_member_id) add("Assign manager", "+15% income, up to 25% by rank", [this, id = property_] {
                 pending_role_ = Role::manager;
                 show(Page::staff, 0, id);
             });
-            if (std::ssize(p.assigned_guard_ids) < guard_slots(def, p.level)) add("Assign guard", "Post a recruit at the entrance", [this, id = property_] {
+            if (std::ssize(p.assigned_guard_ids) < guard_slots(def, p.level)) add("Assign guard", "Secure rackets for up to +10% income", [this, id = property_] {
                 pending_role_ = Role::guard;
                 show(Page::staff, 0, id);
             });

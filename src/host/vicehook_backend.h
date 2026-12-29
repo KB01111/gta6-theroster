@@ -57,6 +57,7 @@ private:
         bool in_group{};
         Hash original_group{};
         bool guard{};
+        std::string workplace;
         Position post{};
         Ped threat{};
         std::size_t scan_direction{};

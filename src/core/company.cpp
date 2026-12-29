@@ -197,6 +197,15 @@ std::string Company::mutate(CompanyState& next, const Command& command, const Pl
     case Action::racket:
         if (def && select_racket(next, *def, command.text, now)) return "Racket updated";
         break;
+    case Action::toggle_auto: {
+        if (!next.members.contains(command.member)) throw std::runtime_error("Crew member unavailable");
+        auto& member = next.members.at(command.member);
+        if (member.status == Status::dead) throw std::runtime_error("Crew member unavailable");
+        member.auto_duty = !member.auto_duty;
+        auto message = member.name + (member.auto_duty ? " on auto duty" : " keeping current orders");
+        add_activity(next, now, message);
+        return message;
+    }
     case Action::assign:
         if (assign_member(next, catalog_, command.member, command.role, command.property)) return "Crew assignment updated";
         break;
@@ -292,6 +301,7 @@ std::string Company::mutate(CompanyState& next, const Command& command, const Pl
 
 void Company::execute(const Command& command, const Player& player, Seconds now, Seconds game_time) {
     switch (command.action) {
+    case Action::recruit_auto:
     case Action::recruit_bodyguard:
     case Action::recruit: {
         auto next = state_;
@@ -308,13 +318,19 @@ void Company::execute(const Command& command, const Player& player, Seconds now,
         const bool post = command.role == Role::guard || command.role == Role::manager;
         if (post && !assign_member(next, catalog_, id, command.role, command.property))
             throw std::runtime_error("No open position at this property");
-        const auto message = "Recruited " + member->name + (post ? " at " + catalog_.at(command.property).name :
+        if (command.action == Action::recruit_auto) {
+            member->auto_duty = true;
+            dispatch_crew(next, catalog_, now);
+        }
+        const bool at_site = !member->assigned_property_id.empty();
+        const auto message = "Recruited " + member->name + (at_site ?
+            (member->role == Role::manager ? " to manage " : " to guard ") + catalog_.at(member->assigned_property_id).name :
             (member->role == Role::squad ? " as bodyguard" : " to bench"));
         add_activity(next, now, message);
         // A newly hired employee is standing near the player, not at their post.
         // Stream them at the actual entrance after the assignment is committed.
         auto initial = *member;
-        if (post) {
+        if (at_site) {
             initial.role = Role::bench;
             initial.assigned_property_id.clear();
         }
@@ -355,6 +371,15 @@ void Company::execute(const Command& command, const Player& player, Seconds now,
         auto result = mutate(next, command, player, now);
         if (command.action == Action::toggle_follow || command.action == Action::assign || command.action == Action::rename ||
             command.action == Action::dismiss || command.action == Action::settings) add_activity(next, now, result);
+        if (command.action == Action::buy_base_here) {
+            auto placed = catalog_;
+            auto& base = placed.at(command.property);
+            base.coords = next.sites.at(command.property);
+            base.coords_verified = true;
+            dispatch_crew(next, placed, now);
+        } else {
+            dispatch_crew(next, catalog_, now);
+        }
         save_company(save_path_, next);
         if (command.action == Action::place || command.action == Action::buy_base_here) {
             auto& site = catalog_.at(command.property);
@@ -393,13 +418,16 @@ void Company::tick(Seconds now) {
         game_.warn("Game clock unavailable; paydays use wall-clock time");
         warned_clock_ = true;
     }
+    const bool initial_dispatch = !dispatched_ && dispatch_crew(state_, catalog_, now);
+    dispatched_ = true;
     const auto previous_source = state_.clock_source;
     const auto previous_payday = state_.last_payday;
     const auto payday = tick_economy(state_, catalog_, clock ? ClockSource::game : ClockSource::wall, clock.value_or(now), now);
-    bool changed = previous_source != state_.clock_source || previous_payday != state_.last_payday;
+    bool changed = initial_dispatch || previous_source != state_.clock_source || previous_payday != state_.last_payday;
     if (payday.cycles) game_.notify(state_.activity.back().message);
     if (recover_members(state_, now)) {
         game_.notify(state_.activity.back().message);
+        dispatch_crew(state_, catalog_, now);
         changed = true;
     }
     dirty_ = dirty_ || changed;
@@ -410,6 +438,7 @@ void Company::tick(Seconds now) {
         changed = true;
     }
     if (streamer_.reconcile(state_, catalog_, *player, now, game_)) {
+        dispatch_crew(state_, catalog_, now);
         dirty_ = true;
         changed = true;
     }

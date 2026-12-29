@@ -8,6 +8,14 @@ Open **Choose a first property** and highlight a site. Press **X** on the contro
 
 Under **Crew → [member] → Gear & vehicle**, assign a service pistol, copy your equipped weapon, issue armor or pick a personal escort car. Stop on a clear road with bodyguards following to assemble the convoy.
 
+## Auto duty and recruitment
+
+Target a street pedestrian or let the crew pick the nearest eligible person found within 18 m. People fighting you are ineligible. **Crew → Hire for auto duty** previews the likely job and estimated change in daily net, including the $100 wage. An armed recruit may trade places with another volunteer. **Hire bodyguard** and hiring directly from a property give fixed orders.
+
+Choose **Enable auto duty** on an existing member to let them switch jobs. Volunteers cover managers at income-producing sites first, then one guard per site, then bodyguard openings, then extra guard posts. Higher-income sites get priority within each group. Spare volunteers wait on the bench and still draw pay. Downed volunteers free their posts until they recover. **Lock current duty** or any manual assignment stops automatic transfers for that member. Existing saves start with fixed orders.
+
+Paid shifts earn 10 XP. Every 100 XP earns a rank up to rank 100. Active managers boost income by 15%, plus one percentage point per rank above the first, up to 25%. At a site running a racket, active guards add 5 points each plus one per extra rank, capped at 10 points combined. Check activity for promotions and job changes.
+
 [Install and smoke test](INSTALL.md) · [SDK integration map](docs/sdk-map.md) · [Native verification](docs/verify-natives.md)
 
 ## Build

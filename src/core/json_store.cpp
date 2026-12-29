@@ -25,7 +25,7 @@ NLOHMANN_JSON_SERIALIZE_ENUM(Category, {{Category::hideout, "hideout"}, {Categor
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Position, x, y, z, heading)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(CrewKit, weapon, car, vest)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(MemberRecord, id, name, model, appearance, outfit, role, assigned_property_id,
-    rank, xp, loyalty, wage_per_day, weapon_loadout, max_hp, armor, status, recovery_end_time, recruited_at_game_time, origin_note, kit)
+    rank, xp, loyalty, wage_per_day, weapon_loadout, max_hp, armor, status, recovery_end_time, recruited_at_game_time, origin_note, kit, auto_duty)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(PropertyDef, id, name, category, coords, coords_verified, purchase_price,
     base_daily_income, base_upkeep, max_level, guard_slots_base, guard_slots_per_level, allows_manager, available_rackets, blip_style)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(PropertyState, owned, level, active_racket, manager_member_id, assigned_guard_ids, unpaid_cycles)
@@ -145,6 +145,7 @@ CompanyState decode_company(Json j) {
     for (auto entry : array(j, "members", roster_limit)) {
         if (version < 4) entry["outfit"] = Json::array();
         if (version < 5) entry["kit"] = CrewKit{};
+        if (!entry.contains("auto_duty")) entry["auto_duty"] = false;
         const auto& kit = entry.at("kit");
         if (!kit.at("car").is_number_unsigned() || !kit.at("weapon").is_number_unsigned() ||
             kit.at("weapon") > UINT32_MAX || !kit.at("vest").is_boolean()) invalid("crew equipment");
