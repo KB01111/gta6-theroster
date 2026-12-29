@@ -6,7 +6,7 @@
 namespace shellco {
 namespace {
 
-int racket_bonus(const std::string& racket) {
+int racket_bonus(std::string_view racket) {
     if (racket == "distribution") return 35;
     if (racket == "protection") return 25;
     if (racket == "hospitality") return 20;
@@ -73,14 +73,16 @@ bool select_racket(CompanyState& state, const PropertyDef& def, const std::strin
     return true;
 }
 
-DailyProjection property_projection(const CompanyState& state, const PropertyDef& def) {
+DailyProjection property_projection(const CompanyState& state, const PropertyDef& def,
+                                    std::optional<std::string_view> preview_racket) {
     DailyProjection result;
     const auto found = state.properties.find(def.id);
     if (found == state.properties.end() || !found->second.owned) return result;
     const auto& property = found->second;
     const auto level = std::clamp(property.level, 1, def.max_level) - 1;
-    const int racket = std::ranges::find(def.available_rackets, property.active_racket) == def.available_rackets.end()
-        ? 0 : racket_bonus(property.active_racket);
+    const auto selected = preview_racket.value_or(property.active_racket);
+    const int racket = std::ranges::find(def.available_rackets, selected) == def.available_rackets.end()
+        ? 0 : racket_bonus(selected);
     const int manager = active_manager(state, def, property) ? 15 : 0;
     result.income = def.base_daily_income * (100 + 50 * level) * (100 + racket) * (100 + manager) / 1'000'000;
     result.upkeep = def.base_upkeep * (100 + 25 * level) / 100;
@@ -140,13 +142,14 @@ Payday tick_economy(CompanyState& state, const Catalog& catalog, ClockSource sou
     return result;
 }
 
-bool transfer_cash(CompanyState& state, IGameBackend& game, Money amount, bool deposit) {
-    if (amount <= 0 || amount > transfer_limit || (deposit ? state.treasury > balance_limit - amount : state.treasury < amount)) return false;
+std::optional<Money> transfer_cash(CompanyState& state, IGameBackend& game, Money amount, bool deposit) {
+    if (amount <= 0 || amount > transfer_limit || (deposit ? state.treasury > balance_limit - amount : state.treasury < amount)) return std::nullopt;
     const auto cash = game.player_cash();
-    if (!cash || *cash < 0 || (deposit ? *cash < amount : *cash > transfer_limit - amount)) return false;
-    if (!game.change_player_cash(deposit ? -amount : amount)) return false;
-    state.treasury += deposit ? amount : -amount;
-    return true;
+    if (!cash || *cash < 0 || (deposit ? *cash < amount : *cash > wallet_limit - amount)) return std::nullopt;
+    const Money delta = deposit ? -amount : amount;
+    if (!game.change_player_cash(delta)) return std::nullopt;
+    state.treasury -= delta;
+    return *cash + delta;
 }
 
 }

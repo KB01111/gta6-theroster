@@ -47,6 +47,29 @@ void Company::publish() {
     snapshot_.store(std::make_shared<const Snapshot>(Snapshot{state_, catalog_, project_day(state_, catalog_), wallet_, result_}));
 }
 
+bool Company::refresh_wallet(EntityHandle player, Seconds now) {
+    const auto previous = wallet_;
+    if (player && wallet_owner_ && player != wallet_owner_) {
+        wallet_.reset();
+        expected_wallet_.reset();
+        last_wallet_read_.reset();
+    }
+    if (player) wallet_owner_ = player;
+    const auto balance = player && !transfers_suspended_ ? game_.player_cash() : std::nullopt;
+    if (expected_wallet_ && balance != expected_wallet_ && !transfers_suspended_ &&
+        last_wallet_read_ && now >= *last_wallet_read_ && now - *last_wallet_read_ < 8) {
+        return false;
+    }
+    expected_wallet_.reset();
+    if (balance && *balance >= 0) {
+        wallet_ = balance;
+        last_wallet_read_ = now;
+    } else if (transfers_suspended_ || !last_wallet_read_ || now < *last_wallet_read_ || now - *last_wallet_read_ >= 8) {
+        wallet_.reset();
+    }
+    return previous != wallet_;
+}
+
 bool Company::save() noexcept {
     try {
         save_company(save_path_, state_);
@@ -60,8 +83,12 @@ bool Company::save() noexcept {
     return false;
 }
 
-void Company::run_transfer(const Command& command, Seconds now) {
+void Company::run_transfer(const Command& command, EntityHandle player, Seconds now) {
     if (transfers_suspended_) throw std::runtime_error("Wallet transfers suspended after a failed rollback");
+    if (expected_wallet_) {
+        refresh_wallet(player, now);
+        if (expected_wallet_) throw std::runtime_error("Waiting for the previous transfer");
+    }
     if (!save()) throw std::runtime_error("Wallet unchanged because company storage is unavailable");
     auto next = state_;
     const bool deposit = command.action == Action::deposit;
@@ -69,8 +96,17 @@ void Company::run_transfer(const Command& command, Seconds now) {
     const auto delta = deposit ? command.amount : -command.amount;
     const std::string message = std::string(deposit ? "Deposited $" : "Withdrew $") + std::to_string(command.amount);
     add_activity(next, now, message);
+    std::optional<Money> expected;
     try {
-        if (!transfer_cash(next, game_, command.amount, deposit)) throw std::runtime_error("Wallet transfer declined");
+        expected = transfer_cash(next, game_, command.amount, deposit);
+        if (!expected) {
+            const auto cash = game_.player_cash();
+            if (!cash) throw std::runtime_error("Wallet busy. Try again.");
+            if (deposit && *cash < command.amount) throw std::runtime_error("Insufficient wallet funds");
+            if (!deposit && state_.treasury < command.amount) throw std::runtime_error("Insufficient company funds");
+            if (!deposit && *cash > wallet_limit - command.amount) throw std::runtime_error("Wallet limit is $20,000");
+            throw std::runtime_error("Wallet transfer declined");
+        }
     } catch (const CashUncertain&) {
         transfers_suspended_ = true;
         throw;
@@ -91,6 +127,11 @@ void Company::run_transfer(const Command& command, Seconds now) {
         throw;
     }
     state_ = std::move(next);
+    // Show the accepted amount immediately. Block another transfer against
+    // stale funds while the game's wallet catches up, without pausing input.
+    wallet_owner_ = player;
+    last_wallet_read_ = now;
+    wallet_ = expected_wallet_ = expected;
     result_ = message;
 }
 
@@ -144,6 +185,13 @@ std::string Company::mutate(CompanyState& next, const Command& command, const Pl
         return message;
     }
     case Action::upgrade:
+        if (def) {
+            const auto site = next.properties.find(def->id);
+            if (site == next.properties.end() || !site->second.owned) throw std::runtime_error("Buy the site first");
+            if (site->second.level >= def->max_level) throw std::runtime_error("Already at maximum level");
+            const auto need = upgrade_cost(*def, site->second.level) - next.treasury;
+            if (need > 0) throw std::runtime_error("Upgrade needs " + dollars(need) + " more");
+        }
         if (def && upgrade_property(next, *def, now)) return "Upgraded " + def->name;
         break;
     case Action::racket:
@@ -160,6 +208,55 @@ std::string Company::mutate(CompanyState& next, const Command& command, const Pl
             throw std::runtime_error("Bodyguard limit reached");
         next.settings.squad_follow = true;
         auto message = member->second.name + " assigned to follow";
+        add_activity(next, now, message);
+        return message;
+    }
+    case Action::issue_pistol:
+    case Action::copy_weapon:
+    case Action::original_weapon:
+    case Action::toggle_vest:
+    case Action::assign_banshee:
+    case Action::copy_car:
+    case Action::ride_along: {
+        const auto it = next.members.find(command.member);
+        if (it == next.members.end() || it->second.status == Status::dead)
+            throw std::runtime_error("Crew member unavailable");
+        auto& kit = it->second.kit;
+        std::string choice;
+        switch (command.action) {
+        case Action::issue_pistol:
+            kit.weapon = service_pistol;
+            choice = "Duke 1922";
+            break;
+        case Action::copy_weapon:
+            kit.weapon = game_.player_weapon();
+            if (!kit.weapon) throw std::runtime_error("Equip a weapon first");
+            choice = "Your weapon type";
+            break;
+        case Action::original_weapon:
+            kit.weapon = 0;
+            choice = "Original weapon";
+            break;
+        case Action::toggle_vest:
+            kit.vest = !kit.vest;
+            choice = kit.vest ? "Armor vest" : "Original armor";
+            break;
+        case Action::assign_banshee:
+            kit.car = banshee;
+            choice = "Banshee escort";
+            break;
+        case Action::copy_car:
+            kit.car = game_.player_car();
+            if (!kit.car) throw std::runtime_error("Sit in the driver seat of a car");
+            choice = "Matching escort car";
+            break;
+        case Action::ride_along:
+            kit.car = 0;
+            choice = "Ride with you";
+            break;
+        default: break;
+        }
+        auto message = it->second.name + " / " + choice + " saved";
         add_activity(next, now, message);
         return message;
     }
@@ -208,9 +305,20 @@ void Company::execute(const Command& command, const Player& player, Seconds now,
         const auto member = recruit_member(next, *ped, player.handle, known, game_time);
         if (!member) throw std::runtime_error("Recruitment declined");
         const auto id = member->id;
-        const auto message = "Recruited " + member->name + (member->role == Role::squad ? " as bodyguard" : " to bench");
+        const bool post = command.role == Role::guard || command.role == Role::manager;
+        if (post && !assign_member(next, catalog_, id, command.role, command.property))
+            throw std::runtime_error("No open position at this property");
+        const auto message = "Recruited " + member->name + (post ? " at " + catalog_.at(command.property).name :
+            (member->role == Role::squad ? " as bodyguard" : " to bench"));
         add_activity(next, now, message);
-        if (!streamer_.attach(*member, ped->handle, player, next.settings.squad_follow, game_)) {
+        // A newly hired employee is standing near the player, not at their post.
+        // Stream them at the actual entrance after the assignment is committed.
+        auto initial = *member;
+        if (post) {
+            initial.role = Role::bench;
+            initial.assigned_property_id.clear();
+        }
+        if (!streamer_.attach(initial, ped->handle, player, next.settings.squad_follow, game_)) {
             throw std::runtime_error("The host could not retain the recruit");
         }
         try { save_company(save_path_, next); }
@@ -222,7 +330,7 @@ void Company::execute(const Command& command, const Player& player, Seconds now,
     }
     case Action::deposit:
     case Action::withdraw:
-        run_transfer(command, now);
+        run_transfer(command, player.handle, now);
         return;
     case Action::capture:
         result_ = "Recorded " + capture_property(draft_path_, player.position, now);
@@ -236,7 +344,7 @@ void Company::execute(const Command& command, const Player& player, Seconds now,
         if (found == catalog_.end() || !found->second.coords_verified || !game_.waypoint(found->second.coords)) {
             throw std::runtime_error("Waypoint unavailable");
         }
-        result_ = "Waypoint set";
+        result_ = "GPS to " + found->second.name;
         return;
     }
     case Action::status:
@@ -273,8 +381,7 @@ void Company::tick(Seconds now) {
     }
     const auto player = game_.player();
     if (!player) {
-        if (!commands.empty() || wallet_) {
-            wallet_.reset();
+        if (refresh_wallet(0, now) || !commands.empty()) {
             result_ = "Waiting for a story player";
             if (!commands.empty()) game_.notify(result_);
             publish();
@@ -308,12 +415,7 @@ void Company::tick(Seconds now) {
     }
     game_.maintain_roles(state_.settings.protect_player);
     blips_.reconcile(desired_markers(state_, catalog_, streamer_), game_);
-    const auto wallet = game_.player_cash();
-    const auto balance = !transfers_suspended_ && wallet && *wallet >= 0 ? wallet : std::nullopt;
-    if (balance != wallet_) {
-        wallet_ = balance;
-        changed = true;
-    }
+    if (refresh_wallet(player->handle, now)) changed = true;
     if (changed) publish();
     if (dirty_ && (now < last_save_attempt_ || now - last_save_attempt_ >= 5)) {
         last_save_attempt_ = now;

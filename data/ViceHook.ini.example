@@ -1,0 +1,4 @@
+; Suspect Native with standalone ViceHook 0.37.0 only.
+; Merge this setting into mods/ViceHook.ini and restart the game.
+[overlay]
+in_frame=1

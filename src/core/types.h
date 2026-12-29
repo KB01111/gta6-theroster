@@ -2,6 +2,7 @@
 
 #include "config.h"
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <map>
@@ -19,8 +20,16 @@ inline constexpr Seconds day = 86'400;
 inline constexpr Money balance_limit = 1'000'000'000'000LL;
 inline constexpr Money unit_price_limit = 1'000'000'000LL;
 inline constexpr Money transfer_limit = 999'999'999;
+inline constexpr Money wallet_limit = 20'000;
 inline constexpr std::size_t roster_limit = 128;
 inline constexpr std::size_t catalog_limit = 64;
+
+inline std::string dollars(Money value) {
+    auto digits = std::to_string(value);
+    if (value < 0) digits.erase(0, 1);
+    for (auto index = digits.size(); index > 3; index -= 3) digits.insert(index - 3, 1, ',');
+    return (value < 0 ? "-$" : "$") + digits;
+}
 
 struct Position {
     float x{}, y{}, z{}, heading{};
@@ -49,11 +58,29 @@ enum class Status { active, downed, dead };
 enum class Category { hideout, warehouse, front_business, garage, club };
 enum class ClockSource { none, game, wall };
 
+using OutfitKey = std::array<std::uint8_t, 12>;
+inline constexpr std::size_t outfit_limit = 32;
+inline bool valid_outfit_key(const OutfitKey& key) {
+    return key.back() == 0xff && (key[0] || key[1] || key[2] || key[3]);
+}
+
+// ViceHook's documented weapon spec and 64-bit vehicle model. Never persist world handles.
+inline constexpr std::uint32_t service_pistol = 0x63701876u;
+inline constexpr std::uint64_t banshee = 0x4892BE1F9E76DE37ULL;
+
+struct CrewKit {
+    std::uint32_t weapon{};
+    std::uint64_t car{};
+    bool vest{};
+    bool operator==(const CrewKit&) const = default;
+};
+
 struct MemberRecord {
     MemberId id{};
     std::string name;
     std::uint64_t model{};
     std::map<std::string, int> appearance;
+    std::vector<OutfitKey> outfit;
     Role role{Role::bench};
     std::string assigned_property_id;
     int rank{1};
@@ -67,6 +94,7 @@ struct MemberRecord {
     Seconds recovery_end_time{};
     Seconds recruited_at_game_time{};
     std::string origin_note;
+    CrewKit kit;
 };
 
 struct PropertyDef {
@@ -118,10 +146,11 @@ struct Settings {
     Seconds recovery_duration{300};
     Money recovery_cost{250};
     int max_catchup_days{2};
+    bool sale_blips{true};
 };
 
 struct CompanyState {
-    static constexpr int schema_version = 3;
+    static constexpr int schema_version = 5;
     std::string name{config::name};
     Money treasury{};
     MemberId next_member_id{1};

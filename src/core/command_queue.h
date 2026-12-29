@@ -10,7 +10,8 @@ namespace shellco {
 enum class Action {
     recruit, toggle_follow, buy_nearby, buy, upgrade, racket, assign, rename, wage, dismiss,
     deposit, withdraw, waypoint, settings, save, capture, place, status, prepare_unload,
-    buy_base_here, set_headquarters, recruit_bodyguard, call_bodyguard
+    buy_base_here, set_headquarters, recruit_bodyguard, call_bodyguard,
+    issue_pistol, copy_weapon, original_weapon, toggle_vest, assign_banshee, copy_car, ride_along
 };
 
 struct Command {
@@ -25,6 +26,11 @@ struct Command {
 
 class CommandQueue {
 public:
+    bool pending() {
+        std::scoped_lock lock(mutex_);
+        return !queue_.empty();
+    }
+
     bool push(Command command) {
         std::scoped_lock lock(mutex_);
         if (queue_.size() == 256) return false;

@@ -8,14 +8,16 @@ namespace shellco {
 
 class PhoneMenu {
 public:
-    enum class Button { up, down, left, right, select, back, erase, character };
+    enum class Button { up, down, left, right, select, back, erase, character, append, route };
     enum class View : unsigned { overview, crew, properties, settings };
-    enum class Page { list, member, property, assign_property, staff, ledger, bases };
+    enum class Page { list, member, equipment, property, assign_property, staff, ledger, bases };
     struct Row {
         std::string label;
         std::string detail;
         std::function<void()> action;
         int loyalty{-1};
+        std::string destination;
+        std::string value;
     };
 
     PhoneMenu() = default;
@@ -30,7 +32,14 @@ public:
     bool editing() const { return edit_.has_value(); }
     const std::string& prompt() const { return edit_prompt_; }
     const std::string& text() const { return edit_text_; }
-    const std::string& status() const { return message_.empty() ? snapshot_->result : message_; }
+    std::string treasury() const;
+    std::string wallet() const;
+    std::string daily_net() const;
+    std::string context() const;
+    bool can_route() const;
+    bool number_picker() const { return alphabet_.size() == 10; }
+    char picker() const { return alphabet_[picker_index_]; }
+    const std::string& status() const { return message_; }
 
 private:
     void refresh();
@@ -56,6 +65,8 @@ private:
     std::optional<Command> edit_;
     std::string edit_prompt_;
     std::string edit_text_;
+    std::string_view alphabet_{"0123456789"};
+    std::size_t picker_index_{};
     std::string message_;
     bool owned_filter_{};
     bool pending_{};

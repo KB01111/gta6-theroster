@@ -19,12 +19,18 @@ public:
     static bool supported_build();
     void phone(NativePhone* phone) { phone_ = phone; }
     bool cleanup() noexcept;
+#ifndef SHELLCO_VISE
+    void enter_reload_handler() noexcept { reload_thread_ = std::this_thread::get_id(); }
+#endif
 
     std::optional<Player> player() override;
     std::optional<PedCandidate> recruit_target(const Player&, std::span<const EntityHandle>) override;
     EntityState entity_state(EntityHandle) override;
     bool adopt(EntityHandle) override;
     EntityHandle spawn(const MemberRecord&, Position) override;
+    std::uint32_t player_weapon() override;
+    std::uint64_t player_car() override;
+    void set_equipment(EntityHandle, const MemberRecord&) override;
     bool apply_role(EntityHandle, const MemberRecord&, const Player&, bool follow) override;
     void maintain_roles(bool protect_player) override;
     bool release(EntityHandle) override;
@@ -55,6 +61,17 @@ private:
         Ped threat{};
         std::size_t scan_direction{};
         std::optional<EscortFlags> original_flags;
+        CrewKit kit{};
+        std::uint32_t original_weapon{};
+        int base_health{};
+        bool pending_weapon{};
+        Vehicle car{}, target{};
+        std::uint64_t spawned_model{};
+        std::chrono::steady_clock::time_point next_drive{};
+        bool convoy_waiting{};
+#ifndef SHELLCO_VISE
+        std::vector<OutfitKey> pending_outfit;
+#endif
     };
     struct MapEntry {
         int id{};
@@ -69,6 +86,9 @@ private:
     Entity group_for(Entity);
     void ally(Ped);
     bool follow_player(PedEntry&);
+    void equip(PedEntry&);
+    bool convoy(PedEntry&, Vehicle lead, bool allow_spawn);
+    void release_car(PedEntry&);
     void leave_escort(PedEntry&);
     void defend(PedEntry&, Position center, bool enabled);
     void board_vehicle();
@@ -76,7 +96,12 @@ private:
 
     Logger& logger_;
     NativePhone* phone_{};
+#ifdef SHELLCO_VISE
     const std::thread::id thread_{std::this_thread::get_id()};
+#else
+    void* const fiber_{GetCurrentFiber()};
+    std::thread::id reload_thread_{};
+#endif
     EntityHandle next_entity_{1};
     EntityHandle current_player_{};
     Entity player_ped_;

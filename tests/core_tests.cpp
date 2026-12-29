@@ -3,6 +3,7 @@
 #include "core/property_engine.h"
 #include "core/roster_engine.h"
 #include "catalog.h"
+#include "test_support.h"
 
 #include <array>
 #include <algorithm>
@@ -15,77 +16,24 @@
 #include <thread>
 
 using namespace shellco;
+using namespace shellco::test;
 
 namespace {
-
-#define CHECK(condition) do { if (!(condition)) throw std::runtime_error(#condition); } while (false)
-
-struct MockGameBackend final : IGameBackend {
-    std::map<EntityHandle, EntityState> entities;
-    std::map<MarkerHandle, Marker> markers;
-    std::optional<PedCandidate> target;
-    std::optional<Player> current_player{Player{1, {1, 1, 1, 0}}};
-    std::optional<Seconds> clock{10 * day};
-    std::vector<std::string> notices;
-    EntityHandle next{100};
-    MarkerHandle marker_id{1};
-    int spawns{}, releases{}, creates{}, updates{}, removes{};
-    Money cash{2000};
-    bool decline{}, fail_marker_removal{};
-    bool protection{};
-    std::optional<Position> destination;
-    std::map<EntityHandle, MemberId> escorts;
-
-    std::optional<Player> player() override { return current_player; }
-    std::optional<PedCandidate> recruit_target(const Player&, std::span<const EntityHandle>) override { return target; }
-    EntityState entity_state(EntityHandle id) override {
-        const auto it = entities.find(id);
-        return it == entities.end() ? EntityState::missing : it->second;
-    }
-    bool adopt(EntityHandle id) override { return entity_state(id) == EntityState::alive; }
-    EntityHandle spawn(const MemberRecord&, Position coords) override {
-        CHECK(valid_position(coords));
-        ++spawns;
-        entities.emplace(next, EntityState::alive);
-        return next++;
-    }
-    bool apply_role(EntityHandle id, const MemberRecord& member, const Player&, bool follow) override {
-        if (entity_state(id) != EntityState::alive) return false;
-        if (member.role == Role::squad && follow) escorts[id] = member.id;
-        else escorts.erase(id);
-        return true;
-    }
-    void maintain_roles(bool enabled) override { protection = enabled; }
-    bool release(EntityHandle id) override {
-        ++releases;
-        escorts.erase(id);
-        entities.erase(id);
-        return true;
-    }
-    std::optional<Seconds> game_time() override { return clock; }
-    std::optional<Money> player_cash() override { return cash; }
-    bool change_player_cash(Money delta) override { if (decline) return false; cash += delta; return true; }
-    MarkerHandle add_marker(const Marker& m) override { ++creates; markers.emplace(marker_id, m); return marker_id++; }
-    bool update_marker(MarkerHandle id, const Marker& m) override { ++updates; markers.at(id) = m; return true; }
-    bool remove_marker(MarkerHandle id) override { if (fail_marker_removal) return false; ++removes; return markers.erase(id) == 1; }
-    bool waypoint(Position p) override { destination = p; return valid_position(p); }
-    void notify(std::string_view text) override { notices.emplace_back(text); }
-    void warn(std::string_view text) override { notices.emplace_back(text); }
-};
-
-struct TempDirectory {
-    std::filesystem::path path = std::filesystem::temp_directory_path() /
-        ("shell-co-tests-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    TempDirectory() { CHECK(std::filesystem::create_directory(path)); }
-    ~TempDirectory() { std::error_code error; std::filesystem::remove_all(path, error); }
-};
 
 PropertyDef building(bool verified = true) {
     return {"hq", "HQ", Category::hideout, {10, 0, 1, 90}, verified, 1000, 1500, 100,
         3, 1, 1, true, {"protection", "distribution"}, "category"};
 }
 
-PedCandidate candidate(EntityHandle id) { return {id, 0xfedcba9876543210ULL, true, true, false, false, 200, 15}; }
+PedCandidate candidate(EntityHandle id) { return {id, 0xfedcba9876543210ULL, true, true, false, false, 200, 15, 0, {}}; }
+
+std::string custom_catalog() {
+    std::string catalog = starter_catalog;
+    constexpr std::string_view flag = "\"coords_verified\": true";
+    for (auto index = catalog.find(flag); index != std::string::npos; index = catalog.find(flag))
+        catalog.replace(index, flag.size(), "\"coords_verified\": false");
+    return catalog;
+}
 
 void persistence() {
     TempDirectory folder;
@@ -93,11 +41,14 @@ void persistence() {
     CHECK(load_company(path).source == LoadSource::fresh);
     CompanyState state;
     state.treasury = 1234;
-    const auto id = recruit_member(state, candidate(5), 1, {}, 600)->id;
+    auto ped = candidate(5);
+    ped.outfit.push_back({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 255});
+    const auto id = recruit_member(state, ped, 1, {}, 600)->id;
     save_company(path, state);
     const auto first = load_company(path);
     CHECK(first.source == LoadSource::primary && first.state.treasury == 1234);
     CHECK(first.state.members.at(id).model == 0xfedcba9876543210ULL);
+    CHECK(first.state.members.at(id).outfit == ped.outfit);
     state.treasury = 321;
     save_company(path, state);
     std::ofstream(path, std::ios::trunc) << "{ broken";
@@ -303,7 +254,7 @@ void company_commands() {
 void property_sites() {
     TempDirectory folder;
     const auto path = folder.path / "data/company.json";
-    std::ofstream(folder.path / "properties.json") << starter_catalog;
+    std::ofstream(folder.path / "properties.json") << custom_catalog();
     MockGameBackend game;
     Company company(game, folder.path);
     Command place;
@@ -335,18 +286,18 @@ void property_sites() {
 
     // Older saves have no selected HQ or bodyguard protection setting.
     auto legacy = std::string(std::istreambuf_iterator<char>(std::ifstream(path).rdbuf()), {});
-    for (const auto key : {"\"headquarters\":", "\"protect_player\":"}) {
+    for (const auto key : {"\"headquarters\":", "\"protect_player\":", "\"sale_blips\":"}) {
         const auto field = legacy.find(key);
         CHECK(field != std::string::npos);
         legacy.erase(field, legacy.find(',', field) - field + 1);
     }
-    const auto version = legacy.find("\"schema_version\": 3");
+    const auto version = legacy.find("\"schema_version\": 5");
     CHECK(version != std::string::npos);
     legacy[version + 18] = '2';
     std::ofstream(path, std::ios::trunc) << legacy;
     const auto upgraded = load_company(path);
     CHECK(upgraded.source == LoadSource::primary && upgraded.state.sites.at("laundromat") == entrance);
-    CHECK(upgraded.state.headquarters.empty() && upgraded.state.settings.protect_player);
+    CHECK(upgraded.state.headquarters.empty() && upgraded.state.settings.protect_player && upgraded.state.settings.sale_blips);
     legacy[version + 18] = '1';
     const auto start = legacy.find("\"sites\":");
     const auto end = legacy.find("\"transactions\":", start);
@@ -367,9 +318,294 @@ void choose(PhoneMenu& menu, std::string_view label) {
     CHECK(menu.input(PhoneMenu::Button::select));
 }
 
-void bases_and_bodyguards() {
+void crew_equipment() {
     TempDirectory folder;
     std::ofstream(folder.path / "properties.json") << starter_catalog;
+    MockGameBackend game;
+    game.target = candidate(7);
+    game.target->equipped_weapon = 55;
+    game.entities.emplace(7, EntityState::alive);
+    Company company(game, folder.path);
+    Seconds time = 1700000000;
+    PhoneMenu menu;
+    using Button = PhoneMenu::Button;
+    auto tick = [&] { company.tick(++time); menu.sync(company); };
+    auto select = [&](std::string_view label) { choose(menu, label); tick(); };
+    menu.open(company);
+    tick();
+    CHECK(menu.input(Button::right));
+    select("Hire bodyguard");
+    select("Riley 1");
+    select("Gear & vehicle");
+    select("Duke 1922");
+    CHECK(game.equipment.at(7).weapon == service_pistol && menu.rows().front().value == "Selected");
+    select("Armor vest");
+    select("Banshee");
+    CHECK(game.equipment.at(7).car == banshee && game.equipment.at(7).vest);
+    select("Copy my weapon");
+    CHECK(menu.status() == "Equip a weapon first");
+    select("Copy my car");
+    CHECK(menu.status() == "Sit in the driver seat of a car");
+    CHECK(game.equipment_changes == 3 && game.equipment.at(7).car == banshee);
+    game.driven_model = 0xfe40cadba09f3e7dULL;
+    game.selected_weapon = 0x81000011u;
+    select("Copy my car");
+    select("Copy my weapon");
+    const CrewKit expected{game.selected_weapon, game.driven_model, true};
+    CHECK(game.equipment.at(7) == expected && game.escorts.at(7) == 1);
+    CHECK(menu.input(Button::back) && menu.rows().at(menu.selection()).label == "Gear & vehicle");
+    tick();
+    CHECK(game.equipment_changes == 5 && game.cash == 2000);
+    select("Assign Bench");
+    CHECK(game.escorts.empty() && game.equipment.empty());
+    select("Gear & vehicle");
+    select("Make bodyguard");
+    CHECK(game.escorts.size() == 1 && game.equipment.begin()->second == expected);
+    CHECK(menu.input(Button::back) && menu.input(Button::back));
+    select("Hold position");
+    CHECK(game.escorts.empty());
+    select("Riley 1");
+    select("Gear & vehicle");
+    select("Resume escort");
+    CHECK(game.escorts.size() == 1 && game.equipment_changes == 6);
+    CHECK(menu.rows().back().label == "Convoy ready");
+    CHECK(company.shutdown() && game.equipment.empty());
+    Company restored(game, folder.path);
+    restored.tick(++time);
+    CHECK(game.equipment.size() == 1 && game.equipment.begin()->second == expected);
+    CHECK(restored.snapshot()->state.members.at(1).weapon_loadout == std::vector<std::uint32_t>{55});
+    menu.open(restored);
+    CHECK(menu.input(Button::right));
+    for (const auto label : {"Riley 1", "Gear & vehicle", "Ride with me", "Original weapon", "Armor vest"}) {
+        choose(menu, label);
+        restored.tick(++time);
+        menu.sync(restored);
+    }
+    CHECK(game.equipment.begin()->second == CrewKit{} && restored.shutdown());
+    // A real v4 record has no kit. It must keep its original weapon on migration.
+    const auto path = folder.path / "data/company.json";
+    auto legacy = std::string(std::istreambuf_iterator<char>(std::ifstream(path).rdbuf()), {});
+    legacy.at(legacy.find("\"schema_version\": 5") + 18) = '4';
+    const auto start = legacy.find("\"kit\": {");
+    CHECK(start != std::string::npos);
+    legacy.erase(start, legacy.find("},", start) + 2 - start);
+    std::ofstream(path, std::ios::trunc) << legacy;
+    const auto migrated = load_company(path);
+    CHECK(migrated.source == LoadSource::primary && migrated.state.members.at(1).kit == CrewKit{});
+    CHECK(migrated.state.members.at(1).weapon_loadout.front() == 55);
+}
+
+void delayed_wallet() {
+    TempDirectory folder;
+    std::ofstream(folder.path / "properties.json") << starter_catalog;
+    MockGameBackend game;
+    game.delayed = true;
+    game.cash = 6000;
+    Company company(game, folder.path);
+    auto transfer = [&](Action action, Money amount, Seconds now) {
+        Command cmd;
+        cmd.action = action;
+        cmd.amount = amount;
+        CHECK(company.commands().push(cmd));
+        company.tick(now);
+    };
+    auto settle = [&] { game.cash += game.unsettled; game.unsettled = 0; };
+    transfer(Action::deposit, 5000, 100);
+    CHECK(game.cash == 6000 && game.unsettled == -5000);
+    CHECK(company.snapshot()->state.treasury == 5000 && company.snapshot()->wallet == 1000);
+    transfer(Action::deposit, 5000, 101);
+    CHECK(game.unsettled == -5000 && company.snapshot()->state.transactions.size() == 1);
+    settle();
+    transfer(Action::deposit, 1000, 102);
+    CHECK(company.snapshot()->wallet == 0 && company.snapshot()->state.treasury == 6000);
+    game.wallet_offline = true;
+    company.tick(103);
+    CHECK(company.snapshot()->wallet == 0);
+    settle();
+    game.wallet_offline = false;
+    company.tick(104);
+    game.cash = 19900;
+    transfer(Action::withdraw, 101, 105);
+    CHECK(game.unsettled == 0 && company.snapshot()->state.treasury == 6000);
+    transfer(Action::withdraw, 100, 106);
+    CHECK(game.unsettled == 100 && company.snapshot()->wallet == 20000);
+    settle();
+    company.tick(107);
+    CHECK(company.shutdown());
+    Company restored(game, folder.path);
+    CHECK(restored.snapshot()->state.transactions.size() == 3 && restored.snapshot()->state.treasury == 5900);
+    CHECK(restored.snapshot()->wallet == 20000);
+}
+
+void intermittent_wallet() {
+    TempDirectory folder;
+    std::ofstream(folder.path / "properties.json") << starter_catalog;
+    MockGameBackend game;
+    Company company(game, folder.path);
+    PhoneMenu menu;
+    menu.open(company);
+    auto tick = [&](Seconds now) { company.tick(now); menu.sync(company); };
+    tick(100);
+    choose(menu, "Deposit");
+    const auto index = menu.selection();
+    const auto snapshot = company.snapshot();
+    game.wallet_offline = true;
+    tick(101);
+    CHECK(company.snapshot() == snapshot && menu.editing());
+    CHECK(menu.input(PhoneMenu::Button::character, '5'));
+    CHECK(menu.input(PhoneMenu::Button::select));
+    tick(102);
+    CHECK(game.cash == 2000 && company.snapshot()->state.treasury == 0);
+    CHECK(menu.selection() == index && menu.rows()[index].label == "Deposit");
+    CHECK(menu.rows()[index+1].label == "Withdraw");
+    choose(menu, "Choose a first property");
+    CHECK(menu.rows()[1].detail.find("Can fund") != std::string::npos);
+    game.current_player.reset();
+    tick(103);
+    CHECK(menu.rows()[1].detail.find("Can fund") != std::string::npos);
+    tick(108);
+    CHECK(!company.snapshot()->wallet && menu.rows()[1].detail.find("Check wallet") != std::string::npos);
+    game.current_player = Player{1, {1, 1, 1, 0}};
+    game.wallet_offline = false;
+    tick(109);
+    CHECK(company.snapshot()->wallet == 2000);
+    game.current_player->handle = 2;
+    game.wallet_offline = true;
+    tick(110);
+    CHECK(!company.snapshot()->wallet);
+    menu.open(company);
+    CHECK(menu.rows()[index].label == "Deposit" && menu.rows()[index+1].label == "Withdraw");
+    CHECK(company.shutdown());
+}
+
+void staged_purchase() {
+    TempDirectory folder;
+    std::ofstream(folder.path / "properties.json") << starter_catalog;
+    MockGameBackend game;
+    game.cash = 20000;
+    Company company(game, folder.path);
+    PhoneMenu menu;
+    using Button = PhoneMenu::Button;
+    menu.open(company);
+    Seconds time = 0;
+    auto tick = [&] { company.tick(++time); menu.sync(company); };
+    tick();
+    choose(menu, "Choose a first property");
+    choose(menu, "Palm Estate");
+    for (int i = 0; i < 2; ++i) {
+        choose(menu, "Deposit amount");
+        CHECK(menu.editing());
+        for (char c : std::string_view("20000")) CHECK(menu.input(Button::character, c));
+        CHECK(menu.input(Button::select));
+        tick();
+        CHECK(game.cash == 0 && company.snapshot()->state.treasury == 20000 * (i + 1));
+        CHECK(company.snapshot()->state.properties.empty());
+        game.cash = 20000;
+        tick();
+    }
+    choose(menu, "Deposit $10,000");
+    tick();
+    CHECK(game.cash == 10000 && company.snapshot()->state.treasury == 50000);
+    choose(menu, "Buy $50,000");
+    tick();
+    CHECK(company.snapshot()->state.treasury == 0 && game.cash == 10000);
+    CHECK(company.snapshot()->state.headquarters == "base-estate" && game.markers.size() == 8);
+    CHECK(company.shutdown());
+}
+
+void fixed_sites_and_controller() {
+    TempDirectory folder;
+    std::ofstream(folder.path / "properties.json") << starter_catalog;
+    MockGameBackend game;
+    Company company(game, folder.path);
+    PhoneMenu menu;
+    using Button = PhoneMenu::Button;
+    Seconds time = 1700000000;
+    auto tick = [&] {
+        company.tick(++time);
+        menu.sync(company);
+    };
+    auto select = [&](std::string_view label) {
+        choose(menu, label);
+        tick();
+    };
+    menu.open(company);
+    tick();
+    CHECK(game.markers.size() == 8);
+    CHECK(std::ranges::any_of(game.markers, [](const auto& pin) {
+        return pin.second.style == MarkerStyle::for_sale && pin.second.label == "Coin Laundry | For sale $1,000";
+    }));
+    const auto catalog = company.snapshot()->catalog;
+    for (const auto& [id, def] : catalog) {
+        CHECK(def.coords_verified && valid_site(def.coords));
+        for (const auto& [other, site] : catalog)
+            if (id != other) CHECK(distance_squared(def.coords, site.coords) >= 100);
+    }
+    select("Choose a first property");
+    CHECK(menu.rows().at(1).label == "Coin Laundry");
+    select("Coin Laundry");
+    CHECK(std::ranges::none_of(menu.rows(), [](const auto& row) { return row.label == "Set entrance here"; }));
+    select("Set waypoint");
+    CHECK(game.destination == catalog.at("laundromat").coords);
+    select("Deposit $1,000");
+    CHECK(game.cash == 1000 && company.snapshot()->state.treasury == 1000);
+    select("Buy $1,000");
+    CHECK(company.snapshot()->state.treasury == 0 && game.markers.size() == 8);
+    select("Make headquarters");
+    select("Upgrade $1,000");
+    CHECK(menu.status() == "Upgrade needs $1,000 more" && game.cash == 1000);
+    game.target = candidate(7);
+    game.entities[7] = EntityState::alive;
+    select("Assign guard");
+    select("Recruit a guard");
+    CHECK(company.snapshot()->state.properties.at("laundromat").assigned_guard_ids == std::vector<MemberId>{1});
+    CHECK(menu.rows().front().label == "Coin Laundry");
+    CHECK(std::ranges::none_of(menu.rows(), [](const auto& row) { return row.label == "Assign guard"; }));
+    CHECK(game.entities.empty());
+    game.current_player->position = catalog.at("laundromat").coords;
+    tick();
+    CHECK(game.entities.size() == 1);
+    menu.open(company);
+    select("Deposit");
+    CHECK(menu.editing() && menu.picker() == '0');
+    CHECK(menu.wallet() == "$1,000" && menu.treasury() == "$0");
+    CHECK(menu.input(Button::left) && menu.picker() == '9');
+    CHECK(menu.input(Button::append) && menu.text() == "9");
+    CHECK(menu.input(Button::erase) && menu.text().empty());
+    CHECK(menu.input(Button::up) && menu.input(Button::right) && menu.input(Button::append));
+    CHECK(menu.input(Button::select) && company.commands().pending());
+    tick();
+    CHECK(!company.commands().pending() && company.snapshot()->state.treasury == 1);
+    CHECK(menu.input(Button::left));
+    select("For sale pins");
+    CHECK(game.markers.size() == 1 && game.markers.begin()->second.style == MarkerStyle::headquarters);
+    const auto hq = game.markers.begin()->first;
+    CHECK(game.markers.at(hq).label.starts_with("HQ | Coin Laundry | Level 1"));
+    CHECK(menu.input(Button::left));
+    select("For sale");
+    select("Coin Laundry");
+    select("Deposit $999");
+    CHECK(game.cash == 0 && company.snapshot()->state.treasury == 1000);
+    select("Upgrade $1,000");
+    CHECK(game.markers.at(hq).label.starts_with("HQ | Coin Laundry | Level 2"));
+    CHECK(company.snapshot()->state.treasury == 0);
+    CHECK(company.shutdown() && game.markers.empty());
+    Company reloaded(game, folder.path);
+    reloaded.tick(++time);
+    CHECK(reloaded.snapshot()->state.headquarters == "laundromat");
+    CHECK(!reloaded.snapshot()->state.settings.sale_blips);
+    CHECK(game.markers.size() == 1 && game.entities.size() == 1);
+    menu.open(reloaded);
+    CHECK(menu.input(Button::left));
+    choose(menu, "For sale pins");
+    reloaded.tick(++time);
+    CHECK(game.markers.size() == 8);
+    CHECK(reloaded.shutdown());
+}
+
+void bases_and_bodyguards() {
+    TempDirectory folder;
+    std::ofstream(folder.path / "properties.json") << custom_catalog();
     MockGameBackend game;
     CompanyState state;
     state.treasury = 20000;
@@ -454,7 +690,7 @@ void bases_and_bodyguards() {
 
 void phone_playthrough() {
     TempDirectory folder;
-    std::ofstream(folder.path / "properties.json") << starter_catalog;
+    std::ofstream(folder.path / "properties.json") << custom_catalog();
     MockGameBackend game;
     game.cash = 5000;
     game.target = candidate(7);
@@ -570,6 +806,11 @@ int main() {
                            std::pair{"blips", &blips}, std::pair{"queue threads", &queue_threads},
                            std::pair{"company commands", &company_commands}, std::pair{"property sites", &property_sites},
                            std::pair{"phone playthrough", &phone_playthrough},
+                           std::pair{"crew equipment", &crew_equipment},
+                           std::pair{"fixed sites and controller", &fixed_sites_and_controller},
+                           std::pair{"intermittent wallet", &intermittent_wallet},
+                           std::pair{"delayed wallet", &delayed_wallet},
+                           std::pair{"staged purchase", &staged_purchase},
                            std::pair{"bases and bodyguards", &bases_and_bodyguards}};
     int failures = 0;
     for (const auto& [name, run] : tests) {

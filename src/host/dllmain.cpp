@@ -1,7 +1,9 @@
 #include "host/phone_app.h"
 #include "host/vicehook_backend.h"
 
+#ifdef SHELLCO_VISE
 #include <vise.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -33,10 +35,16 @@ std::filesystem::path configured_mods() {
 
 std::filesystem::path resolve_mod_directory() {
     const auto own = module_path(module_handle);
-    const auto hook = GetModuleHandleW(L"vise_core.dll");
+    const auto hook = GetModuleHandleW(
+#ifdef SHELLCO_VISE
+        L"vise_core.dll"
+#else
+        L"ViceHook.dll"
+#endif
+    );
     const auto core = hook ? module_path(hook).parent_path() : std::filesystem::path{};
     const auto runner = module_path(nullptr).parent_path();
-    std::array candidates{configured_mods(), own.parent_path(), core / "mods", core / "plugins",
+    std::array candidates{configured_mods(), own.parent_path(), core, core / "mods", core / "plugins",
                           runner / "mods", runner / "plugins"};
     for (const auto& candidate : candidates) {
         if (candidate.empty() || !candidate.is_absolute()) continue;
@@ -71,11 +79,13 @@ private:
 struct Runtime {
     explicit Runtime(const std::filesystem::path& root)
         : logger(root / "data" / (std::string(config::id) + ".log")), lock(root / "data"), backend(logger),
-          phone(logger), company(backend, root) {
+          phone(logger, module_handle), company(backend, root) {
         backend.phone(&phone);
-        logger.write("INFO", std::string(config::name) + " started on " + config::target);
+        const auto initial = company.snapshot();
+        logger.write("INFO", std::string(config::name) + " " + config::version + " started with " +
+            std::to_string(initial->catalog.size()) + " properties, " + std::to_string(initial->state.members.size()) +
+            " crew, treasury $" + std::to_string(initial->state.treasury));
         logger.write("INFO", "F6 panel, F7 recruit, F8 follow, F9 buy nearby, F10 capture, F11 prepare unload");
-        logger.write("WARN", "TODO(verify-native): VISE outfit compatibility exports cannot persist clothing variations");
     }
     bool prepare_on_fiber() noexcept {
         const auto world = backend.cleanup();
@@ -107,7 +117,9 @@ std::mutex keys_mutex;
 std::array<KeyPress, 32> pending_keys{};
 std::size_t active_keys{};
 bool keyboard_active{};
+#ifdef SHELLCO_VISE
 const vise_host_api_v1* registered_host{};
+#endif
 
 void on_key(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL was_down, BOOL is_up) noexcept {
     if (alt || was_down || is_up) return;
@@ -128,6 +140,11 @@ void on_unload() noexcept {
             keyboard_active = false;
             active_keys = 0;
         }
+#ifndef SHELLCO_VISE
+        // Standalone ViceHook runs reload handlers on the script thread.
+        runtime->backend.enter_reload_handler();
+        if (!runtime->prepared && runtime->company.shutdown()) runtime->prepare_on_fiber();
+#endif
         runtime->stop_off_fiber();
         delete runtime;
         runtime = nullptr;
@@ -143,6 +160,8 @@ void script_main() noexcept {
         while (!ViceHookBackend::supported_build() && steady_clock::now() < deadline) scriptWait(500);
         const auto directory = resolve_mod_directory();
         Logger startup(directory / "data" / (std::string(config::id) + ".log"));
+        startup.write("INFO", "Game timestamp " + std::to_string(getGameVersion()) +
+            ", hook version " + std::to_string(getHookVersion()));
         if (!ViceHookBackend::supported_build()) {
             startup.write("ERROR", "Unsupported game timestamp or ViceHook ABI; startup stopped");
             return;
@@ -172,7 +191,7 @@ void script_main() noexcept {
             }
             runtime->phone.frame(runtime->company, std::span(batch).first(count));
             const auto time = steady_clock::now();
-            if (time - last_tick >= milliseconds(750)) {
+            if (runtime->company.commands().pending() || time - last_tick >= milliseconds(750)) {
                 last_tick = time;
                 runtime->company.tick(duration_cast<seconds>(system_clock::now().time_since_epoch()).count());
             }
@@ -193,10 +212,18 @@ void script_main() noexcept {
 
 extern "C" BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID) noexcept {
     using namespace shellco::host;
-    if (reason == DLL_PROCESS_ATTACH) module_handle = module;
+    if (reason == DLL_PROCESS_ATTACH) {
+        module_handle = module;
+#ifndef SHELLCO_VISE
+        scriptRegister(module, &script_main);
+    } else if (reason == DLL_PROCESS_DETACH) {
+        scriptUnregister(module);
+#endif
+    }
     return TRUE;
 }
 
+#ifdef SHELLCO_VISE
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     using namespace shellco;
     using namespace shellco::host;
@@ -223,3 +250,4 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     try { scriptUnregister(module_handle); } catch (...) {}
     registered_host = nullptr;
 }
+#endif

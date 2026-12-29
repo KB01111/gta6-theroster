@@ -30,8 +30,9 @@ public:
 private:
     void publish();
     bool save() noexcept;
+    bool refresh_wallet(EntityHandle player, Seconds now);
     void execute(const Command&, const Player&, Seconds, Seconds game_time);
-    void run_transfer(const Command&, Seconds);
+    void run_transfer(const Command&, EntityHandle, Seconds);
     std::string mutate(CompanyState&, const Command&, const Player&, Seconds);
 
     IGameBackend& game_;
@@ -47,6 +48,9 @@ private:
     bool dirty_{};
     bool warned_clock_{};
     std::optional<Money> wallet_;
+    std::optional<Money> expected_wallet_;
+    EntityHandle wallet_owner_{};
+    std::optional<Seconds> last_wallet_read_;
     bool transfers_suspended_{};
     bool preparing_unload_{};
     bool quiesced_{};

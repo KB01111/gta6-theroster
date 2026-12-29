@@ -103,6 +103,10 @@ bool Streamer::reconcile(CompanyState& state, const Catalog& catalog, const Play
                                                 state.settings.squad_follow, false}).first;
         }
         auto& live = current->second;
+        if (live.kit != member.kit) {
+            game.set_equipment(live.handle, member);
+            live.kit = member.kit;
+        }
         const auto follow = state.settings.squad_follow;
         if (!live.task_applied || live.role != member.role || live.leader != player.handle ||
             (member.role == Role::squad && live.follow != follow)) {

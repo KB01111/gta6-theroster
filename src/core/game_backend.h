@@ -20,6 +20,7 @@ struct PedCandidate {
     bool alive{}, human{}, player{}, story{};
     int max_hp{}, armor{};
     std::uint32_t equipped_weapon{};
+    std::vector<OutfitKey> outfit;
 };
 
 enum class EntityState { missing, alive, dead };
@@ -43,6 +44,9 @@ public:
     virtual EntityState entity_state(EntityHandle) = 0;
     virtual bool adopt(EntityHandle) = 0;
     virtual EntityHandle spawn(const MemberRecord&, Position) = 0;
+    virtual std::uint32_t player_weapon() = 0;
+    virtual std::uint64_t player_car() = 0;
+    virtual void set_equipment(EntityHandle, const MemberRecord&) = 0;
     virtual bool apply_role(EntityHandle, const MemberRecord&, const Player&, bool follow) = 0;
     virtual void maintain_roles(bool protect_player) = 0;
     virtual bool release(EntityHandle) = 0;

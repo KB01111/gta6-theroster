@@ -39,6 +39,7 @@ MemberRecord* recruit_member(CompanyState& state, const PedCandidate& ped, Entit
     member.id = state.next_member_id;
     member.name = std::string(names[(member.id - 1) % names.size()]) + " " + std::to_string(member.id);
     member.model = ped.model;
+    member.outfit = ped.outfit;
     member.role = squad_size(state) < state.settings.max_active_squad ? Role::squad : Role::bench;
     member.max_hp = std::clamp(ped.max_hp, 0, 100000);
     member.armor = std::clamp(ped.armor, 0, 1000);

@@ -21,6 +21,7 @@ private:
         EntityHandle leader{};
         bool follow{};
         bool task_applied{};
+        CrewKit kit{};
     };
     std::map<MemberId, Active> active_;
     std::map<MemberId, Seconds> retry_after_;

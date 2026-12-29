@@ -23,15 +23,16 @@ NLOHMANN_JSON_SERIALIZE_ENUM(Category, {{Category::hideout, "hideout"}, {Categor
     {Category::front_business, "front_business"}, {Category::garage, "garage"}, {Category::club, "club"}})
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Position, x, y, z, heading)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(MemberRecord, id, name, model, appearance, role, assigned_property_id,
-    rank, xp, loyalty, wage_per_day, weapon_loadout, max_hp, armor, status, recovery_end_time, recruited_at_game_time, origin_note)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(CrewKit, weapon, car, vest)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(MemberRecord, id, name, model, appearance, outfit, role, assigned_property_id,
+    rank, xp, loyalty, wage_per_day, weapon_loadout, max_hp, armor, status, recovery_end_time, recruited_at_game_time, origin_note, kit)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(PropertyDef, id, name, category, coords, coords_verified, purchase_price,
     base_daily_income, base_upkeep, max_level, guard_slots_base, guard_slots_per_level, allows_manager, available_rackets, blip_style)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(PropertyState, owned, level, active_racket, manager_member_id, assigned_guard_ids, unpaid_cycles)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Transaction, time, amount, balance, description)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(ActivityEvent, time, message)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Settings, max_active_squad, permadeath, squad_blips, squad_follow, protect_player,
-    spawn_radius, despawn_radius, recovery_duration, recovery_cost, max_catchup_days)
+    spawn_radius, despawn_radius, recovery_duration, recovery_cost, max_catchup_days, sale_blips)
 
 namespace {
 
@@ -131,7 +132,9 @@ CompanyState decode_company(Json j) {
     j.at("next_member_id").get_to(state.next_member_id);
     j.at("clock_source").get_to(state.clock_source);
     j.at("last_payday").get_to(state.last_payday);
-    j.at("settings").get_to(state.settings);
+    auto& settings = j.at("settings");
+    if (!settings.contains("sale_blips")) settings["sale_blips"] = true;
+    settings.get_to(state.settings);
     validate_types(j.at("settings"), state.settings);
     if (!valid_text(state.name, 96) || !in_range(state.treasury, balance_limit) || !state.next_member_id ||
         state.last_payday < 0 || !valid_settings(state.settings)) invalid("company settings or balance");
@@ -139,13 +142,24 @@ CompanyState decode_company(Json j) {
         j.at("last_payday") != state.last_payday || j.at("next_member_id") != state.next_member_id ||
         !j.at("next_member_id").is_number_unsigned() || !j.at("treasury").is_number_integer() ||
         !j.at("last_payday").is_number_integer()) invalid("company metadata");
-    for (const auto& entry : array(j, "members", roster_limit)) {
+    for (auto entry : array(j, "members", roster_limit)) {
+        if (version < 4) entry["outfit"] = Json::array();
+        if (version < 5) entry["kit"] = CrewKit{};
+        const auto& kit = entry.at("kit");
+        if (!kit.at("car").is_number_unsigned() || !kit.at("weapon").is_number_unsigned() ||
+            kit.at("weapon") > UINT32_MAX || !kit.at("vest").is_boolean()) invalid("crew equipment");
+        for (const auto& key : array(entry, "outfit", outfit_limit)) {
+            if (!key.is_array() || key.size() != OutfitKey{}.size()) invalid("outfit key");
+            for (const auto& byte : key)
+                if (!byte.is_number_unsigned() || byte > 255) invalid("outfit byte");
+        }
         auto m = entry.get<MemberRecord>();
         validate_types(entry, m);
         if (!m.id || m.id >= state.next_member_id || !m.model || !entry.at("model").is_number_unsigned() ||
             !valid_member_name(m.name) || m.loyalty < 0 || m.loyalty > 100 || m.rank < 1 || m.rank > 100 ||
             !in_range(m.wage_per_day) || m.max_hp < 0 || m.max_hp > 100000 || m.armor < 0 || m.armor > 1000 ||
             m.recruited_at_game_time < 0 || m.recovery_end_time < 0 || m.appearance.size() > 32 ||
+            !std::ranges::all_of(m.outfit, valid_outfit_key) ||
             m.weapon_loadout.size() > 16 || !valid_text(m.origin_note, 128) ||
             !state.members.emplace(m.id, std::move(m)).second) invalid("member record");
     }

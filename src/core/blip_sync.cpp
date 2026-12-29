@@ -32,17 +32,20 @@ DesiredMarkers desired_markers(const CompanyState& state, const Catalog& catalog
         auto property = state.properties.find(id);
         Marker marker{def.coords, 0, MarkerStyle::for_sale, {}};
         if (property == state.properties.end() || !property->second.owned) {
-            marker.label = def.name + " | For sale $" + std::to_string(def.purchase_price);
+            if (!state.settings.sale_blips) continue;
+            marker.label = def.name + " | For sale " + dollars(def.purchase_price);
         } else {
             const auto& owned = property->second;
-            marker.style = owned.unpaid_cycles || (def.allows_manager && !owned.manager_member_id)
+            marker.style = owned.unpaid_cycles
                 ? MarkerStyle::alert : (def.blip_style == "hideout" ? MarkerStyle::hideout : category_style(def.category));
-            marker.label = def.name + " | Lv " + std::to_string(owned.level);
+            marker.label = def.name + " | Level " + std::to_string(owned.level);
             if (state.headquarters == id) {
                 marker.style = MarkerStyle::headquarters;
                 marker.label = "HQ | " + marker.label;
-                if (owned.unpaid_cycles) marker.label += " | Unpaid";
             }
+            if (owned.unpaid_cycles) marker.label += " | Payroll overdue";
+            else if (def.allows_manager && !owned.manager_member_id) marker.label += " | No manager";
+            else if (!owned.assigned_guard_ids.empty()) marker.label += " | Guarded";
         }
         result.emplace("property/" + id, std::move(marker));
     }

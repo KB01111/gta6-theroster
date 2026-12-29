@@ -6,13 +6,18 @@
 #include <array>
 #include <chrono>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 
 namespace shellco::host {
 namespace {
 
 constexpr std::uint32_t expected_game_version = 1794606036;
-constexpr std::uint32_t expected_hook_version = 0x001400;
+#ifdef SHELLCO_VISE
+constexpr std::uint32_t expected_hook_version = 20u << 8;
+#else
+constexpr std::uint32_t expected_hook_version = 37u << 8;
+#endif
 // VISE 0.9.5 trainer ePedScriptConfigFlags, verified for 1.0.2.1.
 constexpr int attack_friendly = 33;
 constexpr int avoid_player_vehicle = 41;
@@ -22,12 +27,33 @@ Vector3 vector(Position p) { return {p.x, p.y, p.z, 0}; }
 
 Position position(Entity e) {
     const auto coords = ENTITY::GET_ENTITY_COORDS(e, FALSE);
-    return {coords.x, coords.y, coords.z, ENTITY::GET_ENTITY_HEADING(e)};
+    return {coords.x, coords.y, coords.z, ENTITY::GET_ENTITY_HEADING(e) * 180.f / std::numbers::pi_v<float>};
 }
 
 bool exists(Entity entity) { return entity.valid() && ENTITY::DOES_ENTITY_EXIST(entity); }
 
 bool dead(Ped ped) { return ENTITY::IS_ENTITY_DEAD(ped) || PED::IS_PED_DEAD_OR_DYING(ped, TRUE); }
+
+void vest_health(Ped ped, int& original, bool enable) {
+    const int hp = ENTITY::GET_ENTITY_HEALTH(ped);
+    if (enable) original = ENTITY::GET_ENTITY_MAX_HEALTH(ped, FALSE);
+    if (hp <= 0 || original <= 0 || original > 100000) return;
+    const int limit = original + (enable ? 100 : 0);
+    ENTITY::SET_ENTITY_MAX_HEALTH(ped, limit);
+    ENTITY::SET_ENTITY_HEALTH(ped, std::min(hp + (enable ? 100 : 0), limit), Entity{}, FALSE, FALSE);
+}
+
+bool road_node(Vector3 near_point, Vector3& point, float& angle) {
+    // Both output arguments are script cells. Vector writes need 16-byte alignment.
+    alignas(16) Vector3 node{};
+    alignas(16) std::array<float, 4> heading{};
+    if (!PATHFIND::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(near_point, reinterpret_cast<Any>(&node),
+        reinterpret_cast<Any>(heading.data()), 1, 3.f, FALSE) ||
+        !valid_site({node.x, node.y, node.z, heading[0]})) return false;
+    point = node;
+    angle = heading[0];
+    return true;
+}
 
 constexpr std::array scan_offsets{Vector3{}, Vector3{5, 0, 0, 0}, Vector3{-5, 0, 0, 0},
                                   Vector3{0, 5, 0, 0}, Vector3{0, -5, 0, 0}};
@@ -78,7 +104,15 @@ bool ViceHookBackend::supported_build() {
     return getGameVersion() == expected_game_version && getHookVersion() == expected_hook_version;
 }
 
-bool ViceHookBackend::script_thread() const noexcept { return std::this_thread::get_id() == thread_; }
+bool ViceHookBackend::script_thread() const noexcept {
+#ifdef SHELLCO_VISE
+    return std::this_thread::get_id() == thread_;
+#else
+    // Suspect can resume the same ViceHook script fiber on another worker.
+    // Compare the fiber itself, not the OS thread that first entered it.
+    return (IsThreadAFiber() && GetCurrentFiber() == fiber_) || std::this_thread::get_id() == reload_thread_;
+#endif
+}
 
 void ViceHookBackend::warn_once(std::string_view message) {
     if (warnings_.emplace(message).second) warn(message);
@@ -127,17 +161,31 @@ std::optional<PedCandidate> ViceHookBackend::recruit_target(const Player& player
         if (!model) return std::nullopt;
         const auto id = next_entity_++;
         const auto hp = ENTITY::GET_ENTITY_MAX_HEALTH(ped, FALSE);
-        const auto armor = vh::invoke<float>(verified::read_armor, ped);
-        const auto armor_value = std::isfinite(armor) ? static_cast<int>(std::clamp(armor, 0.0f, 600.0f)) : 0;
         const auto weapon = vh::invoke<std::uint32_t>(verified::get_selected_weapon, ped);
         peds_.emplace(id, PedEntry{ped});
-        return PedCandidate{id, model, true, true, false, false, hp, armor_value, weapon == verified::unarmed_weapon ? 0u : weapon};
+        PedCandidate result{id, model, true, true, false, false, hp, 0, weapon == verified::unarmed_weapon ? 0u : weapon, {}};
+#ifndef SHELLCO_VISE
+        std::array<VhWornKey, outfit_limit> pieces{};
+        const auto count = pedWornKeys(ped, pieces.data(), static_cast<int>(pieces.size()));
+        for (int i = 0; i < std::min(count, static_cast<int>(pieces.size())); ++i) {
+            const auto key = std::to_array(pieces[i].key);
+            if (pieces[i].hasKey && valid_outfit_key(key)) result.outfit.push_back(key);
+        }
+#endif
+        return result;
     };
 
     verified::EntityBuffer target{};
     if (vh::invoke<BOOL>(verified::get_target, PLAYER::GET_PLAYER_INDEX(), target.address())) {
         if (auto result = candidate(target.entity)) return result;
     }
+#ifndef SHELLCO_VISE
+    const auto origin = vector(player.position);
+    std::array<Entity, 32> nearby{};
+    const auto count = worldGetNear(VH_WORLD_PEDS, &origin, 18.f, nearby.data(), static_cast<int>(nearby.size()));
+    for (int i = 0; i < std::min(count, static_cast<int>(nearby.size())); ++i)
+        if (auto result = candidate(nearby[i])) return result;
+#endif
     std::optional<PedCandidate> nearest;
     double best = 18 * 18 + 1;
     for (const auto offset : scan_offsets) {
@@ -177,7 +225,8 @@ bool ViceHookBackend::adopt(EntityHandle id) {
 EntityHandle ViceHookBackend::spawn(const MemberRecord& member, Position coords) {
     if (!script_thread() || !member.model || !valid_position(coords)) return 0;
     Ped ped{};
-    if (!spawnPed(member.model, vector(coords), coords.heading, &ped) || !exists(ped)) {
+    const float radians = coords.heading * std::numbers::pi_v<float> / 180.f;
+    if (!spawnPed(member.model, vector(coords), radians, &ped) || !exists(ped)) {
         warn_once("spawnPed failed; the streamer will retry eligible members");
         return 0;
     }
@@ -187,23 +236,77 @@ EntityHandle ViceHookBackend::spawn(const MemberRecord& member, Position coords)
         release(id);
         return 0;
     }
+#ifndef SHELLCO_VISE
+    entry->second.pending_outfit.assign(member.outfit.rbegin(), member.outfit.rend());
+#endif
     if (member.max_hp > 0) {
         ENTITY::SET_ENTITY_MAX_HEALTH(ped, member.max_hp);
         ENTITY::SET_ENTITY_HEALTH(ped, member.max_hp, Entity{}, FALSE, FALSE);
     }
-    if (member.armor > 0) {
-        for (int zone = 0; zone < 6; ++zone) {
-            vh::invoke<void>(verified::write_armor_zone, ped, static_cast<float>(std::min(member.armor, 600)) / 6.0f, zone, FALSE);
-        }
-    }
     for (const auto weapon : member.weapon_loadout) {
         if (!weapon || giveWeapon(ped, weapon)) continue;
-        if (!nativeExists(verified::give_item) || !vh::invoke<int>(verified::give_item, ped, weapon, 1, 0)) {
-            warn_once("VISE::_GIVE_ITEM_TO_PED did not queue a saved weapon key");
+#ifdef SHELLCO_VISE
+        if (nativeExists(verified::give_item) && vh::invoke<int>(verified::give_item, ped, weapon, 1, 0)) continue;
+#else
+        if (giveItem(ped, weapon, 1)) continue;
+#endif
+        warn_once("Host could not restore a saved weapon");
+    }
+    return id;
+}
+
+std::uint32_t ViceHookBackend::player_weapon() {
+    if (!script_thread() || !exists(player_ped_)) return 0;
+    const auto key = vh::invoke<std::uint32_t>(verified::get_selected_weapon, player_ped_);
+    return key == verified::unarmed_weapon ? 0u : key;
+}
+
+std::uint64_t ViceHookBackend::player_car() {
+    if (!script_thread() || !exists(player_ped_)) return 0;
+    const auto car = PED::GET_VEHICLE_PED_IS_USING(player_ped_, FALSE);
+    if (!exists(car) || VEHICLE::GET_PED_IN_VEHICLE_SEAT(car, -1) != player_ped_) return 0;
+    const auto model = vh::invoke<std::uint64_t>(verified::get_model, car);
+    return vh::invoke<BOOL>(verified::is_car, model) ? model : 0;
+}
+
+void ViceHookBackend::set_equipment(EntityHandle id, const MemberRecord& member) {
+    if (entity_state(id) != EntityState::alive) return;
+    auto& entry = peds_.at(id);
+    entry.original_weapon = member.weapon_loadout.empty() ? verified::unarmed_weapon : member.weapon_loadout.front();
+    if (entry.kit.weapon != member.kit.weapon) entry.pending_weapon = true;
+    if (entry.kit.vest != member.kit.vest)
+        vest_health(entry.ped, entry.base_health, member.kit.vest);
+    if (entry.kit.car != member.kit.car) {
+        entry.next_drive = {};
+        entry.convoy_waiting = false;
+        if (entry.in_group) PED::SET_PED_CONFIG_FLAG(entry.ped, avoid_player_vehicle, member.kit.car != 0);
+    }
+    entry.kit = member.kit;
+}
+
+void ViceHookBackend::equip(PedEntry& entry) {
+    entry.pending_weapon = false;
+    const auto key = entry.kit.weapon ? entry.kit.weapon : entry.original_weapon;
+    if (key != verified::unarmed_weapon && !WEAPON::HAS_PED_GOT_WEAPON(entry.ped, key, 0, FALSE) &&
+        !giveWeapon(entry.ped, key)) {
+        notify("Crew weapon unavailable. Choose another weapon.");
+        return;
+    }
+    if (!exists(entry.ped) || dead(entry.ped)) return;
+    WEAPON::SET_CURRENT_PED_WEAPON(entry.ped, key, TRUE, 0, FALSE, FALSE, 0);
+#ifndef SHELLCO_VISE
+    if (entry.kit.weapon) {
+        std::array<VhAmmo, 16> ammo{};
+        const auto count = pedAmmo(entry.ped, ammo.data(), static_cast<int>(ammo.size()));
+        for (int i = 0; i < std::min(count, static_cast<int>(ammo.size())); ++i) {
+            const auto& item = ammo[i];
+            if (item.weapon == key && item.magazineSize > 0 && item.total < 90)
+                pedAmmoSet(entry.ped, key, std::min(item.magazineSize, 90), 90);
         }
     }
-    if (!member.appearance.empty()) warn_once("TODO(verify-native): VISE does not expose a persistent outfit snapshot");
-    return id;
+#endif
+    logger_.write("INFO", "Crew weapon requested " + std::to_string(key) + ", selected " +
+                  std::to_string(vh::invoke<std::uint32_t>(verified::get_selected_weapon, entry.ped)));
 }
 
 Entity ViceHookBackend::group_for(Entity ped) {
@@ -247,7 +350,7 @@ bool ViceHookBackend::follow_player(PedEntry& entry) {
     PED::SET_PED_AS_GROUP_MEMBER(entry.ped, group);
     vh::invoke<void>(verified::escort_teleport, entry.ped, group, TRUE);
     PED::SET_PED_CONFIG_FLAG(entry.ped, attack_friendly, FALSE);
-    PED::SET_PED_CONFIG_FLAG(entry.ped, avoid_player_vehicle, FALSE);
+    PED::SET_PED_CONFIG_FLAG(entry.ped, avoid_player_vehicle, entry.kit.car != 0);
     PED::SET_PED_CONFIG_FLAG(entry.ped, never_leave_group, TRUE);
     entry.in_group = true;
     return true;
@@ -268,6 +371,7 @@ void ViceHookBackend::leave_escort(PedEntry& entry) {
 bool ViceHookBackend::apply_role(EntityHandle id, const MemberRecord& member, const Player& player, bool follow) {
     if (!script_thread() || player.handle != current_player_ || entity_state(id) != EntityState::alive) return false;
     auto& entry = peds_.at(id);
+    if (entry.car.valid()) release_car(entry);
     entry.guard = member.role == Role::guard;
     entry.threat = {};
     if (entry.guard) entry.post = position(entry.ped);
@@ -304,6 +408,113 @@ void ViceHookBackend::defend(PedEntry& guard, Position center, bool enabled) {
     guard.threat = target;
 }
 
+void ViceHookBackend::release_car(PedEntry& entry) {
+    // Only cars created by this plugin enter this field. Never delete an occupied car.
+    const auto car = entry.car;
+    entry.car = entry.target = {};
+    entry.spawned_model = 0;
+    if (!exists(car)) return;
+    const auto driver = VEHICLE::GET_PED_IN_VEHICLE_SEAT(car, -1);
+    if (driver == entry.ped && exists(driver) && !dead(driver))
+        TASK::TASK_LEAVE_VEHICLE(driver, car, 0, Entity{}, 0, 0);
+    verified::EntityBuffer buffer{car};
+    if (!exists(driver) && VEHICLE::GET_VEHICLE_NUMBER_OF_PASSENGERS(car) == 0 &&
+        (!exists(player_ped_) || PED::GET_VEHICLE_PED_IS_USING(player_ped_, FALSE) != car))
+        VEHICLE::DELETE_VEHICLE(buffer.address());
+    if (exists(car)) {
+        buffer.entity = car;
+        ENTITY::SET_VEHICLE_AS_NO_LONGER_NEEDED(buffer.address());
+    }
+}
+
+bool ViceHookBackend::convoy(PedEntry& entry, Vehicle lead, bool allow_spawn) {
+    using namespace std::chrono;
+    const auto now = steady_clock::now();
+    const bool driving = exists(lead) && lead != entry.car && entry.kit.car && !entry.threat.valid();
+    if (entry.car.valid() && (!driving || entry.spawned_model != entry.kit.car || !exists(entry.car) ||
+        ENTITY::IS_ENTITY_DEAD(entry.car) || VEHICLE::GET_PED_IN_VEHICLE_SEAT(entry.car, -1) != entry.ped)) {
+        release_car(entry);
+        follow_player(entry);
+        entry.next_drive = now + seconds(5);
+        return false;
+    }
+    if (!driving) { entry.convoy_waiting = false; return false; }
+    if (!entry.car.valid()) {
+        if (!allow_spawn || now < entry.next_drive || ENTITY::GET_ENTITY_SPEED(lead) > 1.5f ||
+            ENTITY::IS_ENTITY_IN_AIR(lead) || !PED::IS_PED_SITTING_IN_VEHICLE(player_ped_, lead)) return false;
+        entry.next_drive = now + seconds(5);
+        const auto seat = PED::GET_VEHICLE_PED_IS_USING(entry.ped, FALSE);
+        if (exists(seat)) {
+            if (seat == lead) TASK::TASK_LEAVE_VEHICLE(entry.ped, lead, 0, Entity{}, 0, 0);
+            return false;
+        }
+        // A road node can face either way on a two-way street. Stay in the
+        // lead car's lane and use its orientation, not the nearest node's.
+        const auto origin = ENTITY::GET_ENTITY_COORDS(lead, FALSE);
+        const auto rear = ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(lead, {0, -1, 0, 0});
+        const float dx = rear.x - origin.x, dy = rear.y - origin.y;
+        const float heading = ENTITY::GET_ENTITY_HEADING(lead);
+        std::optional<Vector3> spot;
+        for (const float offset : {-10.f, -17.f, -24.f, -31.f, -38.f}) {
+            const auto near_point = ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(lead, {0, offset, 0, 0});
+            Vector3 at{};
+            float node_heading{};
+            if (!road_node(near_point, at, node_heading) || std::abs(at.z - near_point.z) > 4.f ||
+                std::abs(std::cos(node_heading - heading)) < 0.7f ||
+                std::hypot(at.x - near_point.x, at.y - near_point.y) > 10.f) continue;
+            const float behind = (at.x - origin.x)*dx + (at.y - origin.y)*dy;
+            const float lateral = (at.x - origin.x)*dy - (at.y - origin.y)*dx;
+            if (behind < 7.f || std::abs(lateral) > 5.f) continue;
+            at.x -= lateral*dy;
+            at.y += lateral*dx;
+#ifndef SHELLCO_VISE
+            Entity nearby{};
+            if (worldGetNear(VH_WORLD_VEHICLES, &at, 5.f, &nearby, 1) != 0 ||
+                worldGetNear(VH_WORLD_PEDS, &at, 3.f, &nearby, 1) != 0) continue;
+#else
+            if (MISC::IS_POSITION_OCCUPIED(at, 4.f, FALSE, TRUE, TRUE, FALSE, FALSE, lead, FALSE)) continue;
+#endif
+            spot = at;
+            break;
+        }
+        if (!spot) {
+            if (!entry.convoy_waiting) notify("Escort needs space. Stop on a clear road.");
+            entry.convoy_waiting = true;
+            return false;
+        }
+        Vehicle car{};
+        if (!spawnVehicle(entry.kit.car, *spot, heading, &car) || !exists(car)) {
+            entry.next_drive = steady_clock::now() + seconds(30);
+            if (!entry.convoy_waiting) notify("Escort car unavailable. Try another model.");
+            entry.convoy_waiting = true;
+            return false;
+        }
+        entry.car = car;
+        entry.spawned_model = entry.kit.car;
+        // The script fiber yielded during the spawn. Recheck both seats before moving anyone.
+        if (!exists(entry.ped) || dead(entry.ped) || !exists(lead) ||
+            PED::GET_VEHICLE_PED_IS_USING(player_ped_, FALSE) != lead ||
+            !VEHICLE::IS_VEHICLE_SEAT_FREE(car, -1)) {
+            release_car(entry);
+            return false;
+        }
+        leave_escort(entry);
+        TASK::CLEAR_PED_TASKS(entry.ped, FALSE, FALSE);
+        PED::SET_PED_INTO_VEHICLE(entry.ped, car, -1);
+        entry.convoy_waiting = false;
+        logger_.write("INFO", "Dispatched crew car " + std::to_string(entry.spawned_model));
+        return true;
+    }
+    if (entry.target != lead || (now >= entry.next_drive && ENTITY::GET_ENTITY_SPEED(entry.car) < 1.f &&
+        distance_squared(position(lead), position(entry.car)) > 25 * 25)) {
+        TASK::TASK_VEHICLE_FOLLOW(entry.ped, entry.car, lead, 26.f, 786603, 9, FALSE);
+        if (entry.target != lead) logger_.write("INFO", "Crew driver seated and following");
+        entry.target = lead;
+        entry.next_drive = now + seconds(10);
+    }
+    return true;
+}
+
 void ViceHookBackend::board_vehicle() {
     const auto vehicle = PED::GET_VEHICLE_PED_IS_USING(player_ped_, FALSE);
     if (!exists(vehicle)) { last_vehicle_ = {}; return; }
@@ -314,7 +525,7 @@ void ViceHookBackend::board_vehicle() {
     const int capacity = std::clamp(VEHICLE::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS(vehicle), 0, 15);
     int seat = 0;
     for (const auto& [id, entry] : peds_) {
-        if (!entry.owned || !entry.in_group || entry.threat.valid() || entity_state(id) != EntityState::alive ||
+        if (!entry.owned || !entry.in_group || entry.kit.car || entry.threat.valid() || entity_state(id) != EntityState::alive ||
             exists(PED::GET_VEHICLE_PED_IS_USING(entry.ped, FALSE))) continue;
         while (seat < capacity && !VEHICLE::IS_VEHICLE_SEAT_FREE(vehicle, seat)) ++seat;
         if (seat >= capacity) return;
@@ -327,10 +538,23 @@ void ViceHookBackend::maintain_roles(bool protect_player) {
     if (!script_thread() || !exists(player_ped_) || peds_.empty() || (phone_ && phone_->mission_active())) return;
     bool following = false;
     const auto center = position(player_ped_);
+    const auto lead = PED::GET_VEHICLE_PED_IS_USING(player_ped_, FALSE);
+    bool can_stream = !phone_ || !phone_->panel_open();
     for (auto& [id, entry] : peds_) {
-        if (!entry.owned || (!entry.guard && !entry.in_group) || entity_state(id) != EntityState::alive) continue;
+        if (!entry.owned || entity_state(id) != EntityState::alive) continue;
+        if (can_stream && entry.pending_weapon) {
+            equip(entry);
+            can_stream = false;
+            if (entity_state(id) != EntityState::alive) continue;
+        }
+        if (!entry.guard && !entry.in_group && !entry.car.valid()) continue;
         if (entry.guard) {
             defend(entry, entry.post, true);
+            continue;
+        }
+        const bool had_car = entry.car.valid();
+        if ((had_car || entry.kit.car) && convoy(entry, lead, can_stream)) {
+            if (!had_car) can_stream = false;
             continue;
         }
         following = true;
@@ -342,6 +566,18 @@ void ViceHookBackend::maintain_roles(bool protect_player) {
         defend(entry, center, protect_player && on_foot);
     }
     if (following) board_vehicle();
+#ifndef SHELLCO_VISE
+    // Streaming a piece can yield for several frames. Keep the menu drawing
+    // and holding the pad every frame, then resume outfits after it closes.
+    if (!can_stream) return;
+    for (auto& [id, entry] : peds_) {
+        if (!entry.owned || entry.pending_outfit.empty() || entity_state(id) != EntityState::alive) continue;
+        const auto key = entry.pending_outfit.back();
+        entry.pending_outfit.pop_back();
+        if (!pedWornEquip(entry.ped, key.data())) warn_once("A saved clothing item could not be restored");
+        break;
+    }
+#endif
 }
 
 bool ViceHookBackend::release(EntityHandle id) {
@@ -349,6 +585,7 @@ bool ViceHookBackend::release(EntityHandle id) {
     const auto entry = peds_.find(id);
     if (entry == peds_.end()) return true;
     auto& ped = entry->second;
+    if (ped.car.valid()) release_car(ped);
     if (exists(ped.ped)) {
         leave_escort(ped);
         verified::EntityBuffer buffer{ped.ped};
@@ -357,6 +594,8 @@ bool ViceHookBackend::release(EntityHandle id) {
             if (exists(ped.ped)) { warn_once("DELETE_PED left a plugin entity active; cleanup will retry"); return false; }
         } else if (ped.owned) {
             if (!dead(ped.ped)) {
+                if (ped.kit.vest) vest_health(ped.ped, ped.base_health, false);
+                if (ped.kit.weapon) WEAPON::SET_CURRENT_PED_WEAPON(ped.ped, ped.original_weapon, TRUE, 0, FALSE, FALSE, 0);
                 if (ped.original_group) PED::SET_PED_RELATIONSHIP_GROUP_HASH(ped.ped, ped.original_group);
                 TASK::CLEAR_PED_TASKS(ped.ped, FALSE, FALSE);
             }
@@ -397,23 +636,21 @@ std::optional<Money> ViceHookBackend::player_cash() {
 bool ViceHookBackend::change_player_cash(Money delta) {
     const auto before = player_cash();
     if (!before || !delta || delta < -transfer_limit || delta > transfer_limit || *before > transfer_limit ||
-        *before + delta < 0 || *before + delta > transfer_limit) return false;
-    const auto accepted = moneyAdd(VH_MONEY_WALLET, delta);
-    const auto after = player_cash();
-    if (after && *after == *before + delta) return true;
-    if (after && *after == *before) {
-        if (!accepted) warn_once("moneyAdd declined a wallet transfer");
-        return false;
-    }
-    if (after && *after <= transfer_limit) {
-        static_cast<void>(moneyAdd(VH_MONEY_WALLET, *before - *after));
-        if (player_cash() == before) return false;
-    }
-    warn("moneyAdd wallet readback could not confirm or reverse a transfer");
-    throw CashUncertain("Wallet readback uncertain. Transfers suspended until the plugin is reloaded.");
+        *before + delta < 0 || (delta > 0 && *before + delta > wallet_limit)) return false;
+    // ViceHook submits a story transaction. Its receipt is authoritative,
+    // while moneyGet can still return the old balance for several frames.
+    return moneyAdd(VH_MONEY_WALLET, delta) != FALSE;
 }
 
 bool ViceHookBackend::sync_marker(MapEntry& entry, const Marker& marker) {
+#ifndef SHELLCO_VISE
+    // The Native hook can scale the stock sprites. Leave entity dots alone.
+    if (!marker.entity && (entry.previous.label.empty() || entry.previous.style != marker.style)) {
+        const float scale = marker.style == MarkerStyle::headquarters ? 1.35f :
+            marker.style == MarkerStyle::for_sale ? 0.82f : 1.05f;
+        if (!mapMarkerScale(entry.id, scale)) warn_once("Map marker sizing unavailable, keeping stock sizes");
+    }
+#endif
     const bool label = (entry.previous.label == marker.label || textLabelSet(entry.label, marker.label.c_str())) && mapMarkerName(entry.id, entry.label);
     const bool colour = mapMarkerColour(entry.id, colour_for(marker.style)) != FALSE;
     const bool move = marker.entity || entry.previous.position == marker.position || mapMarkerMove(entry.id, vector(marker.position));
@@ -434,6 +671,7 @@ MarkerHandle ViceHookBackend::add_marker(const Marker& marker) {
         warn_once("Host declined a marker label or style. Retrying on the next sync.");
         entry.pending = marker;
     }
+    if (!marker.entity) logger_.write("INFO", "Created map pin: " + marker.label);
     return handle;
 }
 
