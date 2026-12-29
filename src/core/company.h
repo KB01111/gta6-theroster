@@ -16,6 +16,7 @@ struct Snapshot {
     std::optional<Money> wallet;
     std::string result;
     bool indoors{};
+    std::string current_walk_in;
 };
 
 class Company {
@@ -52,6 +53,7 @@ private:
     bool warned_clock_{};
     std::optional<Money> wallet_;
     bool indoors_{};
+    std::string current_walk_in_;
     std::optional<Money> expected_wallet_;
     EntityHandle wallet_owner_{};
     std::optional<Seconds> last_wallet_read_;

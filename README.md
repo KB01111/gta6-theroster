@@ -4,7 +4,7 @@
 
 A Windows x64 story-mode gang and company plugin for Suspect Native 3.1.0 and 3.1.1 with ViceHook 0.37.0. A separate build supports VISE 0.9.5. Recruit a persistent crew, assign guards and managers, and operate eight fixed properties plus up to twelve walk-ins through the phone or F6.
 
-Walk into an accessible building off mission and open **Sites → Walk-in properties**. When **Interior detected** appears, buy a hideout or business to pin that spot. Visit your site and choose **Work a shift** once per payday for $150 per level and 20 XP for active staff. Ownership uses the existing interior and does not unlock doors.
+Walk into an accessible building off mission and open **Sites → Walk-in properties**. When **Interior detected** appears, buy a hideout or business, or list it for free and buy later from **For sale**. On return, open the same menu to manage the property. Choose **Work a shift** once per payday for $150 per level and 20 XP for active staff. Ownership uses the existing interior and does not unlock doors.
 
 Open **Choose a first property** and highlight a site. Press **X** on the controller or **G** on the keyboard to set GPS. Check its daily net and price before funding the purchase. Choose **Assign guard** or **Assign manager** to hire someone nearby or transfer an existing member. Use the D-pad and A/B or arrows, Enter and Escape. F8 toggles escort duties and F11 prepares for reload.
 

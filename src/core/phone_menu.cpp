@@ -32,12 +32,13 @@ void PhoneMenu::sync(const Company& company) {
     const auto previous = snapshot_;
     snapshot_ = next;
     if (pending_) message_ = next->result;
-    const bool buying = pending_ && page_ == Page::walk_in && previous;
+    const bool adding_site = pending_ && page_ == Page::walk_in && previous;
     pending_ = false;
-    if (buying) {
+    if (page_ == Page::property && !next->catalog.contains(property_)) return show(Page::list);
+    if (adding_site) {
         for (const auto& [id, def] : next->catalog)
             if (id.starts_with("walkin-") && !previous->catalog.contains(id)) {
-                owned_filter_ = true;
+                owned_filter_ = next->state.properties.contains(id) && next->state.properties.at(id).owned;
                 return show(Page::property, 0, id);
             }
     }
@@ -365,8 +366,19 @@ void PhoneMenu::crew(const Snapshot& snapshot) {
 void PhoneMenu::properties(const Snapshot& snapshot) {
     const auto& state = snapshot.state;
     if (page_ == Page::walk_in) {
-        if (snapshot.indoors) add("Interior detected", "Buy here / pin this spot");
+        if (const auto here = snapshot.catalog.find(snapshot.current_walk_in); here != snapshot.catalog.end()) {
+            const auto& id = here->first;
+            const bool owned = state.properties.contains(id) && state.properties.at(id).owned;
+            add(here->second.name, owned ? "Manage this property" : "View saved listing",
+                [this, id] { show(Page::property, 0, id); });
+            rows_.back().destination = id;
+        } else if (snapshot.indoors) add("Interior detected", "Buy or list this spot");
         else add("Enter a building", "On foot / outside missions");
+        for (bool business : {false, true}) {
+            auto list = action(Action::list_room);
+            list.text = business ? "business" : "hideout";
+            command(business ? "List business" : "List hideout", list, "Free / save under For sale");
+        }
         for (bool business : {false, true}) {
             const auto def = walk_in_site(business, 1, {});
             auto buy = action(Action::buy_room);
@@ -433,7 +445,9 @@ void PhoneMenu::properties(const Snapshot& snapshot) {
             }
             command("Buy " + dollars(def.purchase_price), property_command(Action::buy),
                     "Treasury " + dollars(state.treasury) + (need > 0 ? " / Need " + dollars(need) : " / Ready"));
-            if (state.sites.contains(property_)) command("Move entrance here", property_command(Action::place), "Locks after purchase");
+            if (property_.starts_with("walkin-"))
+                command("Remove listing", property_command(Action::remove_listing), "Forget this site and pin");
+            else if (state.sites.contains(property_)) command("Move entrance here", property_command(Action::place), "Locks after purchase");
         }
         else {
             const auto& p = found->second;

@@ -47,7 +47,9 @@ Open **Choose a first property** or **Sites** to see buildings sorted by price. 
 
 **Sites → Walk-in properties** lets you buy up to 12 additional locations. Enter an accessible building on foot outside missions and look for **Interior detected**. Pick a spot near the door that you can return to. Choose **Buy hideout** ($1,500, $200/day before wages) or **Buy business** ($3,000, $500/day before wages). Deposit any shortfall first. Your saved pin marks where you stood. Keep walk-ins at least 25 m apart. The game controls door access, so avoid temporary locations.
 
-Return within 12 m of an owned pin and select **Sites → Owned → [property] → Work a shift**. Walk-ins also require you to be inside. Each shift adds $150 per level to the treasury and gives active staff there 20 XP. Each property gets one shift per payday.
+To scout without spending, select **List hideout** or **List business** instead. The location appears under **For sale** with a GPS destination. Open its listing to buy later or choose **Remove listing** to free the slot. The twelve slots include saved listings and purchases.
+
+Return inside within 12 m of a saved pin and open **Walk-in properties**. The first row opens the property directly. For any owned site you can also use **Sites → Owned → [property] → Work a shift** within 12 m. Walk-ins require you to be inside. Each shift adds $150 per level to the treasury and gives active staff there 20 XP. Each property gets one shift per payday.
 
 | Hideout | Purchase | Initial guard slots | Daily income before upkeep |
 | --- | ---: | ---: | ---: |

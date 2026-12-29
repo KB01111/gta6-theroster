@@ -722,6 +722,80 @@ void staged_purchase() {
     CHECK(company.shutdown());
 }
 
+void walk_in_listings() {
+    TempDirectory folder;
+    std::ofstream(folder.path / "properties.json") << starter_catalog;
+    MockGameBackend game;
+    game.cash = 3000;
+    const Position entrance{350, 240, 15, 0};
+    game.current_player->position = entrance;
+    PhoneMenu menu;
+    using Button = PhoneMenu::Button;
+    Seconds time = 1700000000;
+    auto select = [&](Company& company, std::string_view label) {
+        choose(menu, label);
+        company.tick(++time);
+        menu.sync(company);
+    };
+    {
+        Company company(game, folder.path);
+        menu.open(company);
+        select(company, "Choose a first property");
+        select(company, "Walk-in properties");
+        select(company, "List business");
+        CHECK(company.snapshot()->catalog.size() == 8);
+        game.current_player->indoors = true;
+        select(company, "List business");
+        CHECK(menu.context() == "Local Business 1");
+        CHECK(menu.input(Button::back));
+        select(company, "Walk-in properties");
+        CHECK(menu.rows().front().detail == "View saved listing");
+        select(company, "Local Business 1");
+        CHECK(menu.context() == "Local Business 1");
+        CHECK(game.cash == 3000 && company.snapshot()->state.treasury == 0);
+        CHECK(std::ranges::any_of(game.markers, [&](const auto& pin) {
+            return pin.second.position == entrance && pin.second.style == MarkerStyle::for_sale;
+        }));
+        CHECK(company.shutdown());
+    }
+    game.current_player->position.x += 120;
+    game.current_player->indoors = false;
+    Company loaded(game, folder.path);
+    menu.open(loaded);
+    select(loaded, "Choose a first property");
+    select(loaded, "Local Business 1");
+    select(loaded, "Set waypoint");
+    CHECK(game.destination == entrance);
+    Command move;
+    move.action = Action::place;
+    move.property = "walkin-shop-1";
+    CHECK(loaded.commands().push(move));
+    loaded.tick(++time);
+    CHECK(loaded.snapshot()->catalog.at(move.property).coords == entrance);
+    select(loaded, "Deposit $3,000");
+    select(loaded, "Buy $3,000");
+    CHECK(game.cash == 0 && loaded.snapshot()->state.properties.at(move.property).owned);
+    move.action = Action::remove_listing;
+    CHECK(loaded.commands().push(move));
+    loaded.tick(++time);
+    CHECK(loaded.snapshot()->catalog.contains(move.property));
+    CHECK(menu.input(Button::back));
+    game.current_player->indoors = true;
+    game.current_player->position = entrance;
+    select(loaded, "Walk-in properties");
+    CHECK(menu.rows().front().detail == "Manage this property");
+    game.current_player->position.x += 120;
+    loaded.tick(++time);
+    menu.sync(loaded);
+    CHECK(menu.rows().front().label == "Interior detected");
+    select(loaded, "List hideout");
+    CHECK(game.markers.size() == 10);
+    select(loaded, "Remove listing");
+    CHECK(game.markers.size() == 9 && loaded.snapshot()->catalog.size() == 9);
+    CHECK(load_company(folder.path / "data/company.json").state.sites.size() == 1);
+    CHECK(loaded.shutdown());
+}
+
 void walk_in_properties() {
     TempDirectory folder;
     std::ofstream(folder.path / "properties.json") << starter_catalog;
@@ -1086,6 +1160,7 @@ void phone_playthrough() {
 int main() {
     const std::array tests{std::pair{"persistence", &persistence}, std::pair{"recruitment", &recruitment},
                            std::pair{"walk-in properties", &walk_in_properties},
+                           std::pair{"walk-in listings", &walk_in_listings},
                            std::pair{"patrol playthrough", &patrol_playthrough}, std::pair{"turf payday", &turf_payday},
                            std::pair{"auto duty", &auto_duty}, std::pair{"auto hiring", &auto_hiring},
                            std::pair{"streaming", &streaming}, std::pair{"economy", &economy},
