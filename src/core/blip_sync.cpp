@@ -31,7 +31,10 @@ DesiredMarkers desired_markers(const CompanyState& state, const Catalog& catalog
         if (!def.coords_verified || !valid_position(def.coords)) continue;
         auto property = state.properties.find(id);
         Marker marker{def.coords, 0, MarkerStyle::for_sale, {}};
-        if (property == state.properties.end() || !property->second.owned) {
+        if (state.patrol.destination() == id) {
+            marker.style = MarkerStyle::alert;
+            marker.label = "Patrol | " + def.name;
+        } else if (property == state.properties.end() || !property->second.owned) {
             if (!state.settings.sale_blips) continue;
             marker.label = def.name + " | For sale " + dollars(def.purchase_price);
         } else {
@@ -43,6 +46,7 @@ DesiredMarkers desired_markers(const CompanyState& state, const Catalog& catalog
                 marker.style = MarkerStyle::headquarters;
                 marker.label = "HQ | " + marker.label;
             }
+            if (owned.control) marker.label += " | Turf " + std::to_string(owned.control) + "/3";
             if (owned.unpaid_cycles) marker.label += " | Payroll overdue";
             else if (def.allows_manager && !owned.manager_member_id) marker.label += " | No manager";
             else if (!owned.assigned_guard_ids.empty()) marker.label += " | Guarded";

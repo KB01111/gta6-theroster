@@ -46,7 +46,8 @@ MemberRecord* recruit_member(CompanyState& state, const PedCandidate& ped, Entit
     member.armor = std::clamp(ped.armor, 0, 1000);
     if (ped.equipped_weapon) member.weapon_loadout.push_back(ped.equipped_weapon);
     member.recruited_at_game_time = game_time;
-    member.origin_note = "Street recruit";
+    member.xp = static_cast<std::uint64_t>(10 * respect_tier(state.respect));
+    member.origin_note = member.xp ? "Street recruit / " + std::to_string(member.xp) + " starting XP" : "Street recruit";
     auto [it, added] = state.members.emplace(member.id, std::move(member));
     if (!added) return nullptr;
     ++state.next_member_id;
@@ -116,6 +117,12 @@ bool dispatch_crew(CompanyState& state, const Catalog& catalog, Seconds now) {
         const auto p = state.properties.find(id);
         if (def.coords_verified && p != state.properties.end() && p->second.owned) sites.push_back(&def);
     }
+    // A patrol needs an escort even when every volunteer normally works a post.
+    if (!state.patrol.home.empty() && squad_size(state) < state.settings.max_active_squad &&
+        std::ranges::none_of(state.members, [](const auto& pair) {
+            return pair.second.role == Role::squad && pair.second.status == Status::active;
+        })) fill(Role::squad, {});
+
     // Cover profitable sites first, then spread security before doubling up.
     std::ranges::stable_sort(sites, [&](const auto* a, const auto* b) {
         return property_projection(state, *a).income > property_projection(state, *b).income;
@@ -124,6 +131,9 @@ bool dispatch_crew(CompanyState& state, const Catalog& catalog, Seconds now) {
         if (def->allows_manager && !state.properties.at(def->id).manager_member_id && def->base_daily_income)
             fill(Role::manager, def->id);
     }
+    std::ranges::stable_sort(sites, std::greater{}, [&](const auto* site) {
+        return state.properties.at(site->id).control;
+    });
     for (const auto* def : sites) {
         if (state.properties.at(def->id).assigned_guard_ids.empty()) fill(Role::guard, def->id);
     }

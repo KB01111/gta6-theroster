@@ -139,6 +139,34 @@ std::string Company::mutate(CompanyState& next, const Command& command, const Pl
     const auto found = catalog_.find(command.property);
     const auto* def = found != catalog_.end() ? &found->second : nullptr;
     switch (command.action) {
+    case Action::name_gang:
+        if (!valid_member_name(command.text)) throw std::runtime_error("Enter a gang name");
+        next.name = command.text;
+        add_activity(next, now, "Gang renamed to " + next.name);
+        return "Gang name saved";
+    case Action::start_patrol: {
+        const auto site = next.properties.find(command.property);
+        if (!next.patrol.home.empty()) throw std::runtime_error("Finish the current patrol first");
+        if (!def || !def->coords_verified || site == next.properties.end() || !site->second.owned)
+            throw std::runtime_error("Choose an owned site");
+        if (site->second.patrolled) throw std::runtime_error("Patrol again after payday");
+        const auto* stop = patrol_checkpoint(catalog_, *def, next.respect);
+        if (!stop) throw std::runtime_error("Place another site at least 100 m away");
+        next.patrol = {def->id, stop->id, 0};
+        dispatch_crew(next, catalog_, now);
+        if (std::ranges::none_of(next.members, [](const auto& pair) {
+                return pair.second.role == Role::squad && pair.second.status == Status::active;
+            })) throw std::runtime_error("Hire a bodyguard or free an auto recruit");
+        next.settings.squad_follow = true;
+        auto message = "Meet your crew at " + def->name;
+        add_activity(next, now, message);
+        return message;
+    }
+    case Action::cancel_patrol:
+        if (next.patrol.home.empty()) throw std::runtime_error("No active patrol");
+        next.patrol = {};
+        add_activity(next, now, "Patrol cancelled");
+        return "Patrol cancelled";
     case Action::toggle_follow:
         next.settings.squad_follow = !next.settings.squad_follow;
         return next.settings.squad_follow ? "Bodyguards following" : "Bodyguards holding position";
@@ -389,9 +417,59 @@ void Company::execute(const Command& command, const Player& player, Seconds now,
         state_ = std::move(next);
         dirty_ = false;
         result_ = std::move(result);
+        if (command.action == Action::start_patrol) game_.waypoint(catalog_.at(command.property).coords);
         return;
     }
     }
+}
+
+void Company::advance_patrol(const Player& player, Seconds now) {
+    auto& run = state_.patrol;
+    if (run.home.empty()) return;
+    const auto home = catalog_.find(run.home);
+    const auto stop = catalog_.find(run.checkpoint);
+    if (home == catalog_.end() || stop == catalog_.end() || !home->second.coords_verified ||
+        !stop->second.coords_verified || distance_squared(home->second.coords, stop->second.coords) < 100 * 100) {
+        run = {};
+        result_ = "Patrol cancelled. Route unavailable";
+    } else {
+        const auto& goal = catalog_.at(run.destination());
+        if (!state_.settings.squad_follow || !valid_position(player.position) ||
+            distance_squared(goal.coords, player.position) > 30 * 30) return;
+        std::vector<MemberId> present;
+        for (const auto& [id, member] : state_.members) {
+            if (member.role == Role::squad && member.status == Status::active &&
+                game_.near_player(streamer_.handle(id), player, 45)) present.push_back(id);
+        }
+        if (present.empty()) return;
+        if (run.leg < 2) {
+            ++run.leg;
+            const auto& next = catalog_.at(run.destination());
+            result_ = (run.leg == 1 ? "Patrol to " : "Return to ") + next.name;
+            game_.waypoint(next.coords);
+        } else {
+            auto& site = state_.properties.at(run.home);
+            site.patrolled = true;
+            site.control = std::min(3, site.control + 1);
+            const auto reward = std::min(balance_limit - state_.treasury, patrol_reward(state_.respect));
+            state_.treasury += reward;
+            state_.respect = std::min(9999, state_.respect + 1);
+            record_balance(state_, now, reward, "Patrol / " + home->second.name);
+            for (auto id : present) {
+                auto& escort = state_.members.at(id);
+                earn_xp(state_, escort, 25, now);
+                escort.loyalty = std::min(100, escort.loyalty + 5);
+            }
+            result_ = "Patrol complete / " + dollars(reward) + " / Respect " + std::to_string(state_.respect);
+            run = {};
+        }
+    }
+    dispatch_crew(state_, catalog_, now);
+    add_activity(state_, now, result_);
+    dirty_ = true;
+    save();
+    game_.notify(result_);
+    publish();
 }
 
 void Company::tick(Seconds now) {
@@ -442,6 +520,7 @@ void Company::tick(Seconds now) {
         dirty_ = true;
         changed = true;
     }
+    advance_patrol(*player, now);
     game_.maintain_roles(state_.settings.protect_player);
     blips_.reconcile(desired_markers(state_, catalog_, streamer_), game_);
     if (refresh_wallet(player->handle, now)) changed = true;

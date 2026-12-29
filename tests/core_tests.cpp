@@ -348,7 +348,7 @@ void property_sites() {
         CHECK(field != std::string::npos);
         legacy.erase(field, legacy.find(',', field) - field + 1);
     }
-    const auto version = legacy.find("\"schema_version\": 5");
+    const auto version = legacy.find("\"schema_version\": 6");
     CHECK(version != std::string::npos);
     legacy[version + 18] = '2';
     std::ofstream(path, std::ios::trunc) << legacy;
@@ -373,6 +373,120 @@ void choose(PhoneMenu& menu, std::string_view label) {
     while (menu.selection() < index) CHECK(menu.input(PhoneMenu::Button::down));
     while (menu.selection() > index) CHECK(menu.input(PhoneMenu::Button::up));
     CHECK(menu.input(PhoneMenu::Button::select));
+}
+
+void patrol_playthrough() {
+    TempDirectory folder;
+    const auto path = folder.path / "data/company.json";
+    std::ofstream(folder.path / "properties.json") << starter_catalog;
+    const auto catalog = load_catalog(folder.path / "properties.json");
+    const auto& home = catalog.at("laundromat");
+    const auto* stop = patrol_checkpoint(catalog, home, 0);
+    CHECK(stop && stop != patrol_checkpoint(catalog, home, 1));
+    CompanyState state;
+    state.treasury = home.purchase_price;
+    state.settings.sale_blips = false;
+    CHECK(buy_property(state, home, 1));
+    auto* volunteer = recruit_member(state, candidate(7), 1, {}, 1);
+    volunteer->auto_duty = true;
+    volunteer->loyalty = 70;
+    volunteer->xp = 75;
+    save_company(path, state);
+    MockGameBackend game;
+    PhoneMenu menu;
+    Seconds now = 100;
+    {
+        Company company(game, folder.path);
+        auto tick = [&] { company.tick(++now); menu.sync(company); };
+        menu.open(company);
+        tick();
+        CHECK(company.snapshot()->state.members.at(1).role == Role::manager);
+        choose(menu, "Gang & turf");
+        choose(menu, "Name your gang");
+        for (char c : std::string("Night Owls")) CHECK(menu.input(PhoneMenu::Button::character, c));
+        CHECK(menu.input(PhoneMenu::Button::select));
+        tick();
+        CHECK(menu.context() == "Night Owls");
+        choose(menu, "Coin Laundry / Turf 0/3");
+        tick();
+        CHECK(game.destination == home.coords && game.escorts.size() == 1);
+        game.current_player->position = home.coords;
+        game.nearby = false;
+        tick();
+        CHECK(company.snapshot()->state.patrol.leg == 0);
+        game.nearby = true;
+        tick();
+        CHECK(game.destination == stop->coords && company.snapshot()->state.patrol.leg == 1);
+        CHECK(game.markers.size() == 2);
+        game.current_player->position = stop->coords;
+        tick();
+        CHECK(game.destination == home.coords && company.snapshot()->state.patrol.leg == 2);
+        CHECK(company.shutdown());
+    }
+    Company resumed(game, folder.path);
+    CHECK(resumed.snapshot()->state.patrol.leg == 2);
+    game.current_player->position = home.coords;
+    Command hold;
+    hold.action = Action::toggle_follow;
+    CHECK(resumed.commands().push(hold));
+    resumed.tick(++now);
+    CHECK(resumed.snapshot()->state.patrol.leg == 2 && resumed.snapshot()->state.treasury == 0);
+    CHECK(resumed.commands().push(hold));
+    resumed.tick(++now);
+    resumed.tick(++now);
+    const auto snapshot = resumed.snapshot();
+    const auto& saved = snapshot->state;
+    CHECK(saved.patrol.home.empty() && saved.treasury == 300 && saved.respect == 1);
+    CHECK(saved.properties.at(home.id).patrolled && saved.properties.at(home.id).control == 1);
+    CHECK(saved.members.at(1).role == Role::manager && saved.members.at(1).loyalty == 75);
+    CHECK(saved.members.at(1).xp == 100 && saved.members.at(1).rank == 2);
+    CHECK(snapshot->daily.income == home.base_daily_income * 121 / 100);
+    Command repeat;
+    repeat.action = Action::start_patrol;
+    repeat.property = home.id;
+    CHECK(resumed.commands().push(repeat));
+    resumed.tick(++now);
+    CHECK(resumed.snapshot()->state.patrol.home.empty() && resumed.snapshot()->state.treasury == 300);
+    *game.clock += day;
+    resumed.tick(++now);
+    CHECK(resumed.commands().push(repeat));
+    resumed.tick(++now);
+    CHECK(resumed.snapshot()->state.patrol.leg == 1);
+    Command cancel;
+    cancel.action = Action::cancel_patrol;
+    CHECK(resumed.commands().push(cancel));
+    resumed.tick(++now);
+    CHECK(resumed.snapshot()->state.patrol.home.empty() && resumed.snapshot()->state.respect == 1);
+    CHECK(resumed.shutdown());
+}
+
+void turf_payday() {
+    CompanyState state;
+    auto home = building();
+    Catalog catalog{{home.id, home}};
+    state.treasury = 1000;
+    CHECK(buy_property(state, home, 1));
+    auto& site = state.properties.at(home.id);
+    site.control = 3;
+    site.patrolled = true;
+    tick_economy(state, catalog, ClockSource::game, 1, 1);
+    tick_economy(state, catalog, ClockSource::game, 2 * day + 1, 2);
+    CHECK(site.control == 2 && !site.patrolled);
+    auto guard = recruit_member(state, candidate(2), 1, {}, 1);
+    CHECK(assign_member(state, catalog, guard->id, Role::guard, home.id));
+    tick_economy(state, catalog, ClockSource::game, 3 * day + 1, 3);
+    CHECK(site.control == 2);
+    guard->wage_per_day = 100000;
+    tick_economy(state, catalog, ClockSource::game, 4 * day + 1, 4);
+    CHECK(site.control == 1);
+    guard->status = Status::downed;
+    tick_economy(state, catalog, ClockSource::game, 5 * day + 1, 5);
+    CHECK(site.control == 0);
+    CHECK(patrol_reward(3) == 400 && patrol_reward(9999) == 800);
+    state.respect = 3;
+    CHECK(recruit_member(state, candidate(3), 1, {}, 2)->xp == 10);
+    state.respect = 9999;
+    CHECK(recruit_member(state, candidate(4), 1, {}, 2)->xp == 50);
 }
 
 void auto_hiring() {
@@ -476,7 +590,7 @@ void crew_equipment() {
     // A real v4 record has no kit. It must keep its original weapon on migration.
     const auto path = folder.path / "data/company.json";
     auto legacy = std::string(std::istreambuf_iterator<char>(std::ifstream(path).rdbuf()), {});
-    legacy.at(legacy.find("\"schema_version\": 5") + 18) = '4';
+    legacy.at(legacy.find("\"schema_version\": 6") + 18) = '4';
     const std::string duty = "\"auto_duty\": false,";
     CHECK(legacy.find(duty) != std::string::npos);
     legacy.erase(legacy.find(duty), duty.size());
@@ -897,6 +1011,7 @@ void phone_playthrough() {
 
 int main() {
     const std::array tests{std::pair{"persistence", &persistence}, std::pair{"recruitment", &recruitment},
+                           std::pair{"patrol playthrough", &patrol_playthrough}, std::pair{"turf payday", &turf_payday},
                            std::pair{"auto duty", &auto_duty}, std::pair{"auto hiring", &auto_hiring},
                            std::pair{"streaming", &streaming}, std::pair{"economy", &economy},
                            std::pair{"blips", &blips}, std::pair{"queue threads", &queue_threads},

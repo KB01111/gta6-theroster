@@ -28,6 +28,7 @@ public:
     std::shared_ptr<const Snapshot> snapshot() const { return snapshot_.load(); }
 
 private:
+    void advance_patrol(const Player&, Seconds);
     void publish();
     bool save() noexcept;
     bool refresh_wallet(EntityHandle player, Seconds now);

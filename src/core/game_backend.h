@@ -42,6 +42,7 @@ public:
     virtual std::optional<Player> player() = 0;
     virtual std::optional<PedCandidate> recruit_target(const Player&, std::span<const EntityHandle>) = 0;
     virtual EntityState entity_state(EntityHandle) = 0;
+    virtual bool near_player(EntityHandle, const Player&, float radius) = 0;
     virtual bool adopt(EntityHandle) = 0;
     virtual EntityHandle spawn(const MemberRecord&, Position) = 0;
     virtual std::uint32_t player_weapon() = 0;

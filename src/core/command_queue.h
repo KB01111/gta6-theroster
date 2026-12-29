@@ -8,7 +8,7 @@
 namespace shellco {
 
 enum class Action {
-    recruit, recruit_auto, toggle_auto, toggle_follow, buy_nearby, buy, upgrade, racket, assign, rename, wage, dismiss,
+    name_gang, start_patrol, cancel_patrol, recruit, recruit_auto, toggle_auto, toggle_follow, buy_nearby, buy, upgrade, racket, assign, rename, wage, dismiss,
     deposit, withdraw, waypoint, settings, save, capture, place, status, prepare_unload,
     buy_base_here, set_headquarters, recruit_bodyguard, call_bodyguard,
     issue_pistol, copy_weapon, original_weapon, toggle_vest, assign_banshee, copy_car, ride_along

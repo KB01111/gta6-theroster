@@ -25,6 +25,7 @@ public:
 
     std::optional<Player> player() override;
     std::optional<PedCandidate> recruit_target(const Player&, std::span<const EntityHandle>) override;
+    bool near_player(EntityHandle, const Player&, float radius) override;
     EntityState entity_state(EntityHandle) override;
     bool adopt(EntityHandle) override;
     EntityHandle spawn(const MemberRecord&, Position) override;

@@ -6,6 +6,11 @@
 
 namespace shellco {
 
+const PropertyDef* patrol_checkpoint(const Catalog&, const PropertyDef& home, int respect);
+int respect_tier(int respect);
+Money patrol_reward(int respect);
+bool defended(const CompanyState&, const PropertyState&);
+void earn_xp(CompanyState&, MemberRecord&, std::uint64_t amount, Seconds now);
 bool valid_settings(const Settings& settings);
 int guard_slots(const PropertyDef&, int level);
 Money upgrade_cost(const PropertyDef&, int current_level);

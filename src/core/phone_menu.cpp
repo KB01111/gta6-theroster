@@ -70,7 +70,7 @@ void PhoneMenu::command(std::string label, Command cmd, std::string detail) {
 }
 
 void PhoneMenu::start_edit(Command cmd, std::string prompt, std::string initial) {
-    const bool words = cmd.action == Action::rename || cmd.action == Action::dismiss || cmd.action == Action::prepare_unload;
+    const bool words = cmd.action == Action::name_gang || cmd.action == Action::rename || cmd.action == Action::dismiss || cmd.action == Action::prepare_unload;
     alphabet_ = words ? "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz-0123456789" : "0123456789";
     picker_index_ = 0;
     edit_ = std::move(cmd);
@@ -91,6 +91,7 @@ bool PhoneMenu::can_route() const {
 
 std::string PhoneMenu::context() const {
     const auto& state = snapshot_->state;
+    if (page_ == Page::gang) return state.name;
     if (page_ == Page::staff) return pending_role_ == Role::guard ? "Choose a guard" : "Choose a manager";
     if (page_ == Page::assign_property) return "Choose a posting";
     if (page_ == Page::ledger) return "Transactions";
@@ -112,6 +113,50 @@ void PhoneMenu::overview(const Snapshot& snapshot) {
         view_ = View::properties;
         show(Page::property, 0, id);
     };
+    if (page_ == Page::gang) {
+        add("Name your gang", state.name, [this] { start_edit(action(Action::name_gang), "Gang name"); });
+        const auto reward = patrol_reward(state.respect);
+        add("Respect " + std::to_string(state.respect), dollars(reward) + " per patrol / " +
+            (state.respect >= 15 ? "Top rate" : "+" + dollars(100) + " in " + std::to_string(3 - state.respect % 3) + " runs"));
+        add("Recruiting bonus", "+" + std::to_string(10 * respect_tier(state.respect)) + " starting XP / +10 per 3 respect");
+        const auto& run = state.patrol;
+        if (!run.home.empty()) {
+            auto route = action(Action::waypoint);
+            route.property = run.destination();
+            const auto goal = snapshot.catalog.find(route.property);
+            if (goal != snapshot.catalog.end()) {
+                constexpr std::array steps{"Meet at ", "Patrol to ", "Return to "};
+                command(steps.at(run.leg) + goal->second.name, route, "Set GPS / Get within 30 m");
+                rows_.back().destination = route.property;
+            }
+            if (!state.settings.squad_follow) command("Resume escort", action(Action::toggle_follow), "Patrol paused while holding");
+            else add("Bring a bodyguard", "Keep an escort within 45 m");
+            command("Cancel patrol", action(Action::cancel_patrol), "End without rewards");
+            return;
+        }
+        bool owned = false;
+        for (const auto& [id, site] : state.properties) {
+            const auto found = snapshot.catalog.find(id);
+            if (!site.owned || found == snapshot.catalog.end() || !found->second.coords_verified) continue;
+            owned = true;
+            const auto& def = found->second;
+            const auto* stop = patrol_checkpoint(snapshot.catalog, def, state.respect);
+            auto label = def.name + " / Turf " + std::to_string(site.control) + "/3";
+            if (site.patrolled) add(label, "Complete / Resets on payday");
+            else if (!stop) add(label, "Need a second site 100 m away");
+            else {
+                auto start = action(Action::start_patrol);
+                start.property = id;
+                command(label, start, "Start / Via " + stop->name + " and back");
+            }
+            rows_.back().destination = id;
+        }
+        if (!owned) add("Buy your first property", "Patrol routes start at owned sites");
+        add("Patrol with a bodyguard", "Resumes follow / Auto crew can escort");
+        add("Hold your turf", "+5% per level / Post a paid guard");
+        add("Crew rewards", "Returning escorts gain 25 XP and 5 loyalty");
+        return;
+    }
     if (page_ == Page::bases) {
         for (const auto& [id, def] : snapshot.catalog) {
             const auto property = state.properties.find(id);
@@ -160,6 +205,8 @@ void PhoneMenu::overview(const Snapshot& snapshot) {
     add("Withdraw", snapshot.wallet ? "Available " + dollars(std::min(state.treasury, room)) + " / Wallet " + dollars(*snapshot.wallet)
                                     : "Treasury " + dollars(state.treasury),
         [this] { start_edit(action(Action::withdraw), "Withdraw amount"); });
+    add("Gang & turf", state.name + (state.patrol.home.empty() ? " / Respect " + std::to_string(state.respect) : " / Patrol active"),
+        [this] { show(Page::gang); });
     for (auto it = state.activity.rbegin(); it != state.activity.rend() && it - state.activity.rbegin() < 5; ++it) add(it->message);
 }
 
@@ -365,6 +412,9 @@ void PhoneMenu::properties(const Snapshot& snapshot) {
             else command("Make headquarters", property_command(Action::set_headquarters), "Move the HQ marker here");
             add("Level " + std::to_string(p.level) + " / " + std::to_string(def.max_level),
                 "Guards " + std::to_string(p.assigned_guard_ids.size()) + " / " + std::to_string(guard_slots(def, p.level)));
+            if (p.control) add("Turf " + std::to_string(p.control) + "/3",
+                "+" + std::to_string(5 * p.control) + "% / " + (defended(state, p) ? "Guarded" :
+                p.patrolled ? "Patrolled today" : "Losing ground next payday"));
             if (p.level < def.max_level) {
                 const auto cost = upgrade_cost(def, p.level);
                 const auto need = cost - state.treasury;

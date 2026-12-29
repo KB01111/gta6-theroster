@@ -202,6 +202,12 @@ std::optional<PedCandidate> ViceHookBackend::recruit_target(const Player& player
     return std::nullopt;
 }
 
+bool ViceHookBackend::near_player(EntityHandle id, const Player& player, float radius) {
+    if (entity_state(id) != EntityState::alive || (phone_ && phone_->mission_active())) return false;
+    const auto coords = position(peds_.at(id).ped);
+    return valid_position(coords) && distance_squared(coords, player.position) <= radius * radius;
+}
+
 EntityState ViceHookBackend::entity_state(EntityHandle id) {
     if (!script_thread()) return EntityState::missing;
     const auto it = peds_.find(id);
