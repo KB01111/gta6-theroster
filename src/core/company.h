@@ -1,0 +1,56 @@
+#pragma once
+
+#include "core/blip_sync.h"
+#include "core/command_queue.h"
+#include "core/json_store.h"
+
+#include <atomic>
+#include <memory>
+
+namespace shellco {
+
+struct Snapshot {
+    CompanyState state;
+    Catalog catalog;
+    DailyProjection daily;
+    std::optional<Money> wallet;
+    std::string result;
+};
+
+class Company {
+public:
+    Company(IGameBackend&, const std::filesystem::path& mod_directory);
+    void tick(Seconds wall_time);
+    bool shutdown() noexcept;
+    void flush() noexcept;
+    bool quiesced() const { return quiesced_; }
+    CommandQueue& commands() { return commands_; }
+    std::shared_ptr<const Snapshot> snapshot() const { return snapshot_.load(); }
+
+private:
+    void publish();
+    bool save() noexcept;
+    void execute(const Command&, const Player&, Seconds, Seconds game_time);
+    void run_transfer(const Command&, Seconds);
+    std::string mutate(CompanyState&, const Command&, const Player&, Seconds);
+
+    IGameBackend& game_;
+    const std::filesystem::path save_path_;
+    const std::filesystem::path draft_path_;
+    CompanyState state_;
+    Catalog catalog_;
+    Streamer streamer_;
+    BlipSync blips_;
+    CommandQueue commands_;
+    std::atomic<std::shared_ptr<const Snapshot>> snapshot_;
+    std::string result_;
+    bool dirty_{};
+    bool warned_clock_{};
+    std::optional<Money> wallet_;
+    bool transfers_suspended_{};
+    bool preparing_unload_{};
+    bool quiesced_{};
+    Seconds last_save_attempt_{};
+};
+
+}

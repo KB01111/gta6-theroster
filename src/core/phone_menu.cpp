@@ -1,0 +1,409 @@
+#include "core/phone_menu.h"
+#include "core/property_engine.h"
+#include "core/roster_engine.h"
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+
+namespace shellco {
+namespace {
+
+constexpr std::array role_names{"Bodyguard", "Guard", "Manager", "Bench"};
+constexpr std::array status_names{"Active", "Downed", "Dead"};
+std::string dollars(Money value) {
+    auto digits = std::to_string(value < 0 ? -value : value);
+    for (auto index = digits.size(); index > 3; index -= 3) digits.insert(index - 3, 1, ',');
+    return (value < 0 ? "-$" : "$") + digits;
+}
+const char* yes(bool value) { return value ? "On" : "Off"; }
+Command action(Action type) { Command command; command.action = type; return command; }
+
+}
+
+void PhoneMenu::open(Company& company) {
+    queue_ = &company.commands();
+    snapshot_ = company.snapshot();
+    view_ = View::overview;
+    owned_filter_ = false;
+    pending_ = false;
+    message_.clear();
+    show(Page::list);
+}
+
+void PhoneMenu::sync(const Company& company) {
+    const auto next = company.snapshot();
+    if (next == snapshot_) return;
+    snapshot_ = next;
+    pending_ = false;
+    message_.clear();
+    if (page_ == Page::member && !snapshot_->state.members.contains(member_)) return show(Page::list);
+    if (page_ == Page::staff) {
+        auto found = snapshot_->state.properties.find(property_);
+        if (found != snapshot_->state.properties.end() && pending_role_ == Role::manager && found->second.manager_member_id) {
+            return show(Page::property, 0, property_);
+        }
+    }
+    refresh();
+}
+
+void PhoneMenu::show(Page page, MemberId member, std::string property) {
+    page_ = page;
+    member_ = member;
+    property_ = std::move(property);
+    selection_ = 0;
+    edit_.reset();
+    refresh();
+}
+
+void PhoneMenu::add(std::string label, std::string detail, std::function<void()> run, int loyalty) {
+    rows_.push_back({std::move(label), std::move(detail), std::move(run), loyalty});
+}
+
+void PhoneMenu::send(Command command) {
+    pending_ = queue_ && queue_->push(std::move(command));
+    message_ = pending_ ? "Queued" : "Company is busy";
+}
+
+void PhoneMenu::command(std::string label, Command cmd, std::string detail) {
+    add(std::move(label), std::move(detail), [this, cmd = std::move(cmd)] { send(cmd); });
+}
+
+void PhoneMenu::start_edit(Command cmd, std::string prompt, std::string initial) {
+    edit_ = std::move(cmd);
+    edit_prompt_ = std::move(prompt);
+    edit_text_ = std::move(initial);
+}
+
+void PhoneMenu::overview(const Snapshot& snapshot) {
+    const auto& state = snapshot.state;
+    const auto open_site = [this](const std::string& id) {
+        view_ = View::properties;
+        show(Page::property, 0, id);
+    };
+    if (page_ == Page::bases) {
+        for (const auto& [id, def] : snapshot.catalog) {
+            const auto property = state.properties.find(id);
+            const bool owned = property != state.properties.end() && property->second.owned;
+            if (def.category != Category::hideout && !owned) continue;
+            const auto slots = guard_slots(def, owned ? property->second.level : 1);
+            const auto detail = owned ? (id == state.headquarters ? "Current HQ" : "Owned") : dollars(def.purchase_price);
+            add(def.name, detail + " / " + std::to_string(slots) + " guard slots", [open_site, id] { open_site(id); });
+        }
+        if (rows_.empty()) add("Buy a property in Sites");
+        return;
+    }
+    if (page_ == Page::ledger) {
+        for (auto it = state.transactions.rbegin(); it != state.transactions.rend(); ++it) {
+            add(it->description, dollars(it->amount) + "   Balance " + dollars(it->balance));
+        }
+        if (rows_.empty()) add("No transactions yet");
+        return;
+    }
+    const auto active = std::ranges::count_if(state.members, [](const auto& member) { return member.second.status == Status::active; });
+    add("Treasury " + dollars(state.treasury), "Projected net " + dollars(snapshot.daily.net()) + " / day");
+    const auto base = snapshot.catalog.find(state.headquarters);
+    if (base != snapshot.catalog.end() && base->second.coords_verified) {
+        add(base->second.name, "Manage base of operations", [open_site, id = base->first] { open_site(id); });
+        auto waypoint = action(Action::waypoint);
+        waypoint.property = base->first;
+        command("Route to HQ", std::move(waypoint));
+    }
+    add("Browse bases", "Buy or change headquarters", [this] { show(Page::bases); });
+    add("Active crew " + std::to_string(active), "Income " + dollars(snapshot.daily.income) + " / Costs " + dollars(snapshot.daily.upkeep + snapshot.daily.payroll));
+    if (snapshot.wallet) {
+        add("Deposit", "Wallet " + dollars(*snapshot.wallet), [this] { start_edit(action(Action::deposit), "Deposit amount"); });
+        add("Withdraw", "Available " + dollars(state.treasury), [this] { start_edit(action(Action::withdraw), "Withdraw amount"); });
+    } else {
+        add("Wallet unavailable", "Cash transfers require a live player wallet");
+    }
+    add("Transactions", "Payroll, purchases and transfers", [this] { show(Page::ledger); });
+    if (state.sites.empty() && std::ranges::none_of(snapshot.catalog, [](const auto& pair) { return pair.second.coords_verified; })) {
+        add("Choose a first property", "Set an entrance where you stand", [this] {
+            view_ = View::properties;
+            owned_filter_ = false;
+            show(Page::list);
+        });
+    }
+    for (auto it = state.activity.rbegin(); it != state.activity.rend() && it - state.activity.rbegin() < 5; ++it) add(it->message);
+}
+
+void PhoneMenu::crew(const Snapshot& snapshot) {
+    const auto& state = snapshot.state;
+    if (page_ == Page::assign_property) {
+        for (const auto& [id, def] : snapshot.catalog) {
+            const auto p = state.properties.find(id);
+            if (p == state.properties.end() || !p->second.owned || !def.coords_verified) continue;
+            if (pending_role_ == Role::manager && (!def.allows_manager || p->second.manager_member_id)) continue;
+            if (pending_role_ == Role::guard && std::ssize(p->second.assigned_guard_ids) >= guard_slots(def, p->second.level)) continue;
+            auto cmd = action(Action::assign);
+            cmd.member = member_;
+            cmd.role = pending_role_;
+            cmd.property = id;
+            command(def.name, std::move(cmd));
+        }
+        if (rows_.empty()) add("No eligible owned property");
+        return;
+    }
+    if (page_ == Page::member) {
+        const auto selected = state.members.find(member_);
+        if (selected == state.members.end()) { add("Member no longer in the roster"); return; }
+        const auto& member = selected->second;
+        const auto status = status_names.at(static_cast<std::size_t>(member.status));
+        add(member.name, std::string(status) + " / Loyalty " + std::to_string(member.loyalty) + "%", {}, member.loyalty);
+        const auto def = snapshot.catalog.find(member.assigned_property_id);
+        add(role_names.at(static_cast<std::size_t>(member.role)), def != snapshot.catalog.end() ? def->second.name : member.origin_note);
+        add("Rank " + std::to_string(member.rank) + "   " + std::to_string(member.xp) + " XP", "Wage " + dollars(member.wage_per_day) + " / day");
+        if (member.status == Status::downed) {
+            add("Recovery " + dollars(state.settings.recovery_cost), "Paid automatically when ready");
+        }
+        if (member.status != Status::dead) {
+            if (member.status == Status::active && (member.role != Role::squad || !state.settings.squad_follow)) {
+                auto bodyguard = action(Action::call_bodyguard);
+                bodyguard.member = member_;
+                command("Make bodyguard", bodyguard, "Call to you and resume follow");
+            }
+            if (member.role == Role::squad && !state.headquarters.empty()) {
+                auto post = action(Action::assign);
+                post.member = member_;
+                post.role = Role::guard;
+                post.property = state.headquarters;
+                command("Post at HQ", post, "Switch to base guard duty");
+            }
+            add("Set daily wage", dollars(member.wage_per_day), [this, id = member_] {
+                auto cmd = action(Action::wage);
+                cmd.member = id;
+                start_edit(cmd, "Daily wage");
+            });
+            for (const auto role : {Role::guard, Role::manager, Role::bench}) {
+                auto cmd = action(Action::assign);
+                cmd.member = member_;
+                cmd.role = role;
+                const auto label = std::string("Assign ") + role_names.at(static_cast<std::size_t>(role));
+                if (role == Role::guard || role == Role::manager) {
+                    add(label, "Choose an owned property", [this, role, id = member_] { pending_role_ = role; show(Page::assign_property, id); });
+                } else command(label, std::move(cmd));
+            }
+        }
+        add("Rename", {}, [this, id = member_, name = member.name] {
+            auto cmd = action(Action::rename);
+            cmd.member = id;
+            start_edit(cmd, "Edit name", name);
+        });
+        add("Dismiss", "Remove from your crew", [this, id = member_] {
+            auto cmd = action(Action::dismiss);
+            cmd.member = id;
+            start_edit(cmd, "Type DISMISS to confirm");
+        });
+        return;
+    }
+    const auto count = squad_size(state);
+    const auto capacity = std::to_string(count) + " / " + std::to_string(state.settings.max_active_squad);
+    command("Hire bodyguard", action(Action::recruit_bodyguard), "Recruit nearby and follow");
+    command(state.settings.squad_follow ? "Hold position" : "Follow me", action(Action::toggle_follow), "Bodyguards " + capacity);
+    auto protection = action(Action::settings);
+    protection.settings = state.settings;
+    protection.settings.protect_player = !state.settings.protect_player;
+    command("Protect me", protection, yes(state.settings.protect_player));
+    command("Recruit nearby", action(Action::recruit), count < state.settings.max_active_squad ? "Join bodyguards" : "Join bench");
+    for (const auto& [id, member] : state.members) {
+        const auto status = status_names.at(static_cast<std::size_t>(member.status));
+        const auto role = role_names.at(static_cast<std::size_t>(member.role));
+        add(member.name, std::string(status) + " / " + role, [this, id] { show(Page::member, id); }, member.loyalty);
+    }
+}
+
+void PhoneMenu::properties(const Snapshot& snapshot) {
+    const auto& state = snapshot.state;
+    if (page_ == Page::staff) {
+        for (const auto& [id, member] : state.members) {
+            if (member.status != Status::active || (member.role == pending_role_ && member.assigned_property_id == property_)) continue;
+            auto cmd = action(Action::assign);
+            cmd.member = id;
+            cmd.role = pending_role_;
+            cmd.property = property_;
+            command(member.name, std::move(cmd), std::string("Move from ") + role_names.at(static_cast<std::size_t>(member.role)));
+        }
+        if (rows_.empty()) add("No eligible active crew");
+        return;
+    }
+    if (page_ == Page::property) {
+        const auto chosen = snapshot.catalog.find(property_);
+        if (chosen == snapshot.catalog.end()) { add("Property unavailable"); return; }
+        const auto& def = chosen->second;
+        const auto found = state.properties.find(property_);
+        const bool owned = found != state.properties.end() && found->second.owned;
+        const auto plan = owned ? property_projection(state, def) : DailyProjection{def.base_daily_income, def.base_upkeep, 0};
+        add(def.name, "Income " + dollars(plan.income) + " / Upkeep " + dollars(plan.upkeep));
+        auto property_command = [&](Action type) { auto cmd = action(type); cmd.property = property_; return cmd; };
+        if (!def.coords_verified) {
+            if (def.category == Category::hideout && !owned) {
+                command("Buy here " + dollars(def.purchase_price), property_command(Action::buy_base_here),
+                        "Use your current spot as entrance");
+            }
+            command("Set entrance here", property_command(Action::place), "Stand at a safe outdoor entrance");
+            add("Price " + dollars(def.purchase_price), "Treasury " + dollars(state.treasury));
+            return;
+        }
+        if (!owned) {
+            command("Buy " + dollars(def.purchase_price), property_command(Action::buy), "Treasury " + dollars(state.treasury));
+            if (state.sites.contains(property_)) command("Move entrance here", property_command(Action::place), "Locks after purchase");
+        }
+        else {
+            const auto& p = found->second;
+            if (state.headquarters == property_) add("Base of operations", "Active HQ");
+            else command("Make headquarters", property_command(Action::set_headquarters), "Move the HQ marker here");
+            add("Level " + std::to_string(p.level) + " / " + std::to_string(def.max_level),
+                "Guards " + std::to_string(p.assigned_guard_ids.size()) + " / " + std::to_string(guard_slots(def, p.level)));
+            if (p.level < def.max_level) command("Upgrade " + dollars(upgrade_cost(def, p.level)), property_command(Action::upgrade));
+            if (def.allows_manager && !p.manager_member_id) add("Assign manager", "+15% income while active", [this, id = property_] {
+                pending_role_ = Role::manager;
+                show(Page::staff, 0, id);
+            });
+            if (std::ssize(p.assigned_guard_ids) < guard_slots(def, p.level)) add("Assign guard", {}, [this, id = property_] {
+                pending_role_ = Role::guard;
+                show(Page::staff, 0, id);
+            });
+            if (p.manager_member_id) {
+                const auto manager = state.members.find(p.manager_member_id);
+                if (manager != state.members.end()) add("Manager", manager->second.name);
+            }
+            for (const auto guard : p.assigned_guard_ids) {
+                const auto& member = state.members.at(guard);
+                if (member.status != Status::active) {
+                    add(member.name, "Guard recovering");
+                    continue;
+                }
+                auto call = action(Action::call_bodyguard);
+                call.member = guard;
+                command("Call " + member.name, call, "Leave post and follow you");
+            }
+            if (!p.active_racket.empty()) command("Stop " + p.active_racket, property_command(Action::racket));
+            for (const auto& racket : def.available_rackets) {
+                if (racket == p.active_racket) continue;
+                auto cmd = property_command(Action::racket);
+                cmd.text = racket;
+                command("Start " + racket, std::move(cmd));
+            }
+        }
+        command("Set waypoint", property_command(Action::waypoint));
+        return;
+    }
+    add(owned_filter_ ? "Owned" : "For sale", "Enter to switch filter", [this] { owned_filter_ = !owned_filter_; refresh(); });
+    for (const auto& [id, def] : snapshot.catalog) {
+        const auto p = state.properties.find(id);
+        const bool owned = p != state.properties.end() && p->second.owned;
+        if (owned != owned_filter_) continue;
+        const auto detail = owned ? (id == state.headquarters ? "HQ / Level " : "Level ") + std::to_string(p->second.level)
+                                  : dollars(def.purchase_price) + (def.coords_verified ? "" : " / Choose site");
+        add(def.name, detail, [this, id] { show(Page::property, 0, id); });
+    }
+    if (rows_.size() == 1) add(owned_filter_ ? "No owned properties" : "No properties for sale");
+}
+
+void PhoneMenu::settings(const Snapshot& snapshot) {
+    const auto current = snapshot.state.settings;
+    auto update = [this](std::string title, Settings value, std::string detail) {
+        auto cmd = action(Action::settings);
+        cmd.settings = value;
+        command(std::move(title), std::move(cmd), std::move(detail));
+    };
+    auto next = current;
+    next.max_active_squad = current.max_active_squad == 8 ? std::max(1, squad_size(snapshot.state)) : current.max_active_squad + 1;
+    update("Squad cap", next, std::to_string(current.max_active_squad) + " / Enter to cycle");
+    next = current;
+    next.permadeath = !current.permadeath;
+    update("Permadeath", next, yes(current.permadeath));
+    next = current;
+    next.squad_blips = !current.squad_blips;
+    update("Squad map markers", next, yes(current.squad_blips));
+    add("Streaming radius", std::to_string(static_cast<int>(current.spawn_radius)) + " m spawn / " +
+        std::to_string(static_cast<int>(current.despawn_radius)) + " m release", [this, current] {
+            auto cmd = action(Action::settings);
+            cmd.settings = current;
+            start_edit(cmd, "Spawn radius (25-350 m)");
+        });
+    next = current;
+    next.recovery_cost = current.recovery_cost >= 1000 ? 0 : current.recovery_cost + 250;
+    update("Recovery fee", next, dollars(current.recovery_cost) + " / Enter to cycle");
+    next = current;
+    next.recovery_duration = current.recovery_duration >= 1800 ? 60 : (current.recovery_duration < 300 ? 300 : current.recovery_duration + 300);
+    update("Recovery time", next, std::to_string(current.recovery_duration / 60) + " min / Enter to cycle");
+    command("Save now", action(Action::save));
+    command("Capture current coords", action(Action::capture), "Append a property draft");
+    add("Prepare unload", "Save and release game objects", [this] {
+        start_edit(action(Action::prepare_unload), "Type UNLOAD to confirm");
+    });
+}
+
+void PhoneMenu::refresh() {
+    rows_.clear();
+    if (!snapshot_) return;
+    switch (view_) {
+    case View::overview: overview(*snapshot_); break;
+    case View::crew: crew(*snapshot_); break;
+    case View::properties: properties(*snapshot_); break;
+    case View::settings: settings(*snapshot_); break;
+    }
+    if (!rows_.empty()) selection_ = std::min(selection_, rows_.size() - 1);
+}
+
+bool PhoneMenu::input(Button button, char character) {
+    if (pending_ && button == Button::select) return true;
+    if (!pending_) message_.clear();
+    if (edit_) {
+        if (button == Button::back) { edit_.reset(); return true; }
+        if (button == Button::erase) { if (!edit_text_.empty()) edit_text_.pop_back(); return true; }
+        const bool numeric = edit_->action == Action::withdraw || edit_->action == Action::deposit ||
+                             edit_->action == Action::wage || edit_->action == Action::settings;
+        if (button == Button::select) {
+            auto cmd = *edit_;
+            if (numeric) {
+                const auto end = edit_text_.data() + edit_text_.size();
+                const auto parsed = std::from_chars(edit_text_.data(), end, cmd.amount);
+                if (parsed.ec != std::errc{} || parsed.ptr != end || cmd.amount <= 0) { message_ = "Enter a valid amount"; return true; }
+                if (cmd.action == Action::settings) {
+                    if (cmd.amount < 25 || cmd.amount > 350) { message_ = "Radius must be 25–350 m"; return true; }
+                    cmd.settings.spawn_radius = static_cast<float>(cmd.amount);
+                    cmd.settings.despawn_radius = cmd.settings.spawn_radius + 40.0f;
+                }
+            } else if (cmd.action == Action::dismiss) {
+                if (edit_text_ != "DISMISS" && edit_text_ != "dismiss") { message_ = "Type DISMISS to confirm"; return true; }
+            } else if (cmd.action == Action::prepare_unload) {
+                if (edit_text_ != "UNLOAD" && edit_text_ != "unload") { message_ = "Type UNLOAD to confirm"; return true; }
+            } else cmd.text = edit_text_;
+            send(std::move(cmd));
+            edit_.reset();
+            return true;
+        }
+        if (edit_text_.size() >= (numeric ? 9u : 48u)) return true;
+        if (button == Button::character && ((character >= '0' && character <= '9') ||
+            (!numeric && ((character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z') ||
+                          character == ' ' || character == '-')))) edit_text_.push_back(character);
+        return true;
+    }
+    if (button == Button::back || button == Button::erase) {
+        if (page_ == Page::list) return false;
+        else if (page_ == Page::assign_property) show(Page::member, member_);
+        else if (page_ == Page::staff) show(Page::property, 0, property_);
+        else if (page_ == Page::property) {
+            const auto found = snapshot_->state.properties.find(property_);
+            owned_filter_ = found != snapshot_->state.properties.end() && found->second.owned;
+            show(Page::list);
+        }
+        else show(Page::list);
+    } else if (button == Button::left || button == Button::right) {
+        view_ = static_cast<View>((static_cast<unsigned>(view_) + (button == Button::left ? 3u : 1u)) % 4u);
+        show(Page::list);
+    } else if (button == Button::up && selection_ > 0) {
+        --selection_;
+    } else if (button == Button::down && selection_ + 1 < rows_.size()) {
+        ++selection_;
+    } else if (button == Button::select && !rows_.empty() && rows_.at(selection_).action) {
+        auto run = rows_.at(selection_).action;
+        run();
+    }
+    return true;
+}
+
+}

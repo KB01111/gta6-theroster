@@ -1,0 +1,61 @@
+#pragma once
+
+#include "core/types.h"
+
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <string_view>
+
+namespace shellco {
+
+struct Player {
+    EntityHandle handle{};
+    Position position;
+};
+
+struct PedCandidate {
+    EntityHandle handle{};
+    std::uint64_t model{};
+    bool alive{}, human{}, player{}, story{};
+    int max_hp{}, armor{};
+    std::uint32_t equipped_weapon{};
+};
+
+enum class EntityState { missing, alive, dead };
+enum class MarkerStyle { for_sale, hideout, warehouse, front_business, garage, club, alert, squad, headquarters };
+
+struct Marker {
+    Position position;
+    EntityHandle entity{};
+    MarkerStyle style{MarkerStyle::for_sale};
+    std::string label;
+    bool operator==(const Marker&) const = default;
+};
+
+class CashUncertain : public std::runtime_error { using std::runtime_error::runtime_error; };
+
+class IGameBackend {
+public:
+    virtual ~IGameBackend() = default;
+    virtual std::optional<Player> player() = 0;
+    virtual std::optional<PedCandidate> recruit_target(const Player&, std::span<const EntityHandle>) = 0;
+    virtual EntityState entity_state(EntityHandle) = 0;
+    virtual bool adopt(EntityHandle) = 0;
+    virtual EntityHandle spawn(const MemberRecord&, Position) = 0;
+    virtual bool apply_role(EntityHandle, const MemberRecord&, const Player&, bool follow) = 0;
+    virtual void maintain_roles(bool protect_player) = 0;
+    virtual bool release(EntityHandle) = 0;
+    virtual std::optional<Seconds> game_time() = 0;
+    virtual std::optional<Money> player_cash() = 0;
+    // A false result means the backend declined the transfer without applying it.
+    virtual bool change_player_cash(Money) = 0;
+    virtual MarkerHandle add_marker(const Marker&) = 0;
+    virtual bool update_marker(MarkerHandle, const Marker&) = 0;
+    virtual bool remove_marker(MarkerHandle) = 0;
+    virtual bool waypoint(Position) = 0;
+    virtual void notify(std::string_view) = 0;
+    virtual void warn(std::string_view) = 0;
+};
+
+}

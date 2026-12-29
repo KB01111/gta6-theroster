@@ -1,0 +1,152 @@
+#include "core/property_engine.h"
+
+#include <algorithm>
+#include <limits>
+
+namespace shellco {
+namespace {
+
+int racket_bonus(const std::string& racket) {
+    if (racket == "distribution") return 35;
+    if (racket == "protection") return 25;
+    if (racket == "hospitality") return 20;
+    return racket.empty() ? 0 : 10;
+}
+
+bool active_manager(const CompanyState& state, const PropertyDef& def, const PropertyState& property) {
+    const auto member = state.members.find(property.manager_member_id);
+    return member != state.members.end() && member->second.status == Status::active &&
+           member->second.role == Role::manager && member->second.assigned_property_id == def.id;
+}
+
+void charge(CompanyState& state, Money cost, Seconds now, std::string description) {
+    state.treasury -= cost;
+    record_balance(state, now, -cost, description);
+    add_activity(state, now, std::move(description));
+}
+
+}
+
+bool valid_settings(const Settings& s) {
+    return s.max_active_squad >= 1 && s.max_active_squad <= 8 &&
+           s.spawn_radius >= 25 && s.spawn_radius <= 350 &&
+           s.despawn_radius >= s.spawn_radius + 10 && s.despawn_radius <= 500 &&
+           s.recovery_duration >= 0 && s.recovery_duration <= 7 * day &&
+           s.recovery_cost >= 0 && s.recovery_cost <= unit_price_limit &&
+           s.max_catchup_days >= 1 && s.max_catchup_days <= 7;
+}
+
+int guard_slots(const PropertyDef& def, int level) {
+    return def.guard_slots_base + std::max(0, level - 1) * def.guard_slots_per_level;
+}
+
+Money upgrade_cost(const PropertyDef& def, int current_level) {
+    return def.purchase_price * (current_level + 1) / 2;
+}
+
+bool buy_property(CompanyState& state, const PropertyDef& def, Seconds now) {
+    const auto existing = state.properties.find(def.id);
+    if (!def.coords_verified || !valid_position(def.coords) || state.treasury < def.purchase_price ||
+        (existing != state.properties.end() && existing->second.owned)) return false;
+    state.properties[def.id] = PropertyState{true, 1, {}, 0, {}, 0};
+    if (def.category == Category::hideout && state.headquarters.empty()) state.headquarters = def.id;
+    charge(state, def.purchase_price, now, "Purchased " + def.name);
+    return true;
+}
+
+bool upgrade_property(CompanyState& state, const PropertyDef& def, Seconds now) {
+    const auto found = state.properties.find(def.id);
+    if (found == state.properties.end() || !found->second.owned || found->second.level >= def.max_level) return false;
+    const auto cost = upgrade_cost(def, found->second.level);
+    if (state.treasury < cost) return false;
+    ++found->second.level;
+    charge(state, cost, now, "Upgraded " + def.name + " to level " + std::to_string(found->second.level));
+    return true;
+}
+
+bool select_racket(CompanyState& state, const PropertyDef& def, const std::string& racket, Seconds now) {
+    auto property = state.properties.find(def.id);
+    if (property == state.properties.end() || !property->second.owned ||
+        (!racket.empty() && std::ranges::find(def.available_rackets, racket) == def.available_rackets.end())) return false;
+    property->second.active_racket = racket;
+    add_activity(state, now, def.name + ": " + (racket.empty() ? "racket disabled" : racket));
+    return true;
+}
+
+DailyProjection property_projection(const CompanyState& state, const PropertyDef& def) {
+    DailyProjection result;
+    const auto found = state.properties.find(def.id);
+    if (found == state.properties.end() || !found->second.owned) return result;
+    const auto& property = found->second;
+    const auto level = std::clamp(property.level, 1, def.max_level) - 1;
+    const int racket = std::ranges::find(def.available_rackets, property.active_racket) == def.available_rackets.end()
+        ? 0 : racket_bonus(property.active_racket);
+    const int manager = active_manager(state, def, property) ? 15 : 0;
+    result.income = def.base_daily_income * (100 + 50 * level) * (100 + racket) * (100 + manager) / 1'000'000;
+    result.upkeep = def.base_upkeep * (100 + 25 * level) / 100;
+    return result;
+}
+
+DailyProjection project_day(const CompanyState& state, const Catalog& catalog) {
+    DailyProjection total;
+    for (const auto& [id, def] : catalog) {
+        const auto projected = property_projection(state, def);
+        total.income += projected.income;
+        total.upkeep += projected.upkeep;
+    }
+    for (const auto& [id, member] : state.members) {
+        if (member.status == Status::active) total.payroll += member.wage_per_day;
+    }
+    return total;
+}
+
+Payday tick_economy(CompanyState& state, const Catalog& catalog, ClockSource source, Seconds now, Seconds event_time) {
+    if (source == ClockSource::none || now <= 0) return {};
+    if (state.clock_source != source || !state.last_payday) {
+        state.clock_source = source;
+        state.last_payday = now;
+        return {};
+    }
+    if (now < state.last_payday) return {};
+    const auto elapsed = now - state.last_payday;
+    const auto cycles = static_cast<int>(std::min<Seconds>(elapsed / day, state.settings.max_catchup_days));
+    if (!cycles) return {};
+    state.last_payday = now - elapsed % day;
+    Payday result{cycles, 0};
+    for (int i = 0; i < cycles; ++i) {
+        const auto projected = project_day(state, catalog);
+        const auto previous = state.treasury;
+        const auto net = projected.net();
+        const bool missed = previous + net < 0;
+        state.treasury = std::clamp(previous + net, Money{}, balance_limit);
+        record_balance(state, event_time, state.treasury - previous, missed ? "Missed payroll" : "Payday");
+        for (auto& [id, property] : state.properties) {
+            if (!property.owned) continue;
+            if (!missed) property.unpaid_cycles = 0;
+            else if (property.unpaid_cycles != std::numeric_limits<std::uint32_t>::max()) ++property.unpaid_cycles;
+        }
+        if (missed) ++result.missed;
+        for (auto& [id, member] : state.members) {
+            if (member.status != Status::active) continue;
+            member.loyalty = std::clamp(member.loyalty + (missed ? -3 : 1), 0, 100);
+            if (missed || member.role == Role::bench) continue;
+            if (member.xp <= std::numeric_limits<std::uint64_t>::max() - 10) member.xp += 10;
+            const auto earned_rank = 1 + static_cast<int>(std::min<std::uint64_t>(99, member.xp / 100));
+            member.rank = std::max(member.rank, earned_rank);
+        }
+    }
+    add_activity(state, event_time, result.missed ? "Payroll shortfall. Crew loyalty fell" :
+                 "Payday settled. Treasury $" + std::to_string(state.treasury));
+    return result;
+}
+
+bool transfer_cash(CompanyState& state, IGameBackend& game, Money amount, bool deposit) {
+    if (amount <= 0 || amount > transfer_limit || (deposit ? state.treasury > balance_limit - amount : state.treasury < amount)) return false;
+    const auto cash = game.player_cash();
+    if (!cash || *cash < 0 || (deposit ? *cash < amount : *cash > transfer_limit - amount)) return false;
+    if (!game.change_player_cash(deposit ? -amount : amount)) return false;
+    state.treasury += deposit ? amount : -amount;
+    return true;
+}
+
+}

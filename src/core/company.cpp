@@ -1,0 +1,334 @@
+#include "core/company.h"
+#include "core/property_engine.h"
+#include "core/roster_engine.h"
+
+#include <algorithm>
+#include <stdexcept>
+
+namespace shellco {
+namespace {
+
+const PropertyDef* nearby_property(const Catalog& catalog, const CompanyState& state, Position position) {
+    const PropertyDef* nearest = nullptr;
+    double best = 30 * 30;
+    for (const auto& [id, def] : catalog) {
+        const auto property = state.properties.find(id);
+        if (!def.coords_verified || (property != state.properties.end() && property->second.owned)) continue;
+        if (const auto distance = distance_squared(position, def.coords); distance < best) {
+            nearest = &def;
+            best = distance;
+        }
+    }
+    return nearest;
+}
+
+}
+
+Company::Company(IGameBackend& game, const std::filesystem::path& mod)
+    : game_(game), save_path_(mod / "data" / "company.json"), draft_path_(mod / "data" / "properties_draft.json") {
+    auto loaded = load_company(save_path_);
+    if (loaded.source == LoadSource::backup) game_.warn("Loaded company backup: " + loaded.primary_error);
+    state_ = std::move(loaded.state);
+    try { catalog_ = load_catalog(mod / "properties.json"); }
+    catch (const std::exception& e) { game_.warn(std::string("Property catalog unavailable: ") + e.what()); }
+    for (const auto& [id, site] : state_.sites) {
+        if (auto found = catalog_.find(id); found != catalog_.end()) {
+            found->second.coords = site;
+            found->second.coords_verified = true;
+        }
+    }
+    dirty_ = loaded.source != LoadSource::primary;
+    const auto cash = game_.player_cash();
+    if (cash && *cash >= 0) wallet_ = cash;
+    publish();
+}
+
+void Company::publish() {
+    snapshot_.store(std::make_shared<const Snapshot>(Snapshot{state_, catalog_, project_day(state_, catalog_), wallet_, result_}));
+}
+
+bool Company::save() noexcept {
+    try {
+        save_company(save_path_, state_);
+        dirty_ = false;
+        return true;
+    } catch (const std::exception& e) {
+        try { game_.warn(std::string("Company save failed: ") + e.what()); } catch (...) {}
+    } catch (...) {
+        try { game_.warn("Company save failed with an unknown error"); } catch (...) {}
+    }
+    return false;
+}
+
+void Company::run_transfer(const Command& command, Seconds now) {
+    if (transfers_suspended_) throw std::runtime_error("Wallet transfers suspended after a failed rollback");
+    if (!save()) throw std::runtime_error("Wallet unchanged because company storage is unavailable");
+    auto next = state_;
+    const bool deposit = command.action == Action::deposit;
+    if (command.amount <= 0 || command.amount > transfer_limit) throw std::runtime_error("Invalid transfer amount");
+    const auto delta = deposit ? command.amount : -command.amount;
+    const std::string message = std::string(deposit ? "Deposited $" : "Withdrew $") + std::to_string(command.amount);
+    add_activity(next, now, message);
+    try {
+        if (!transfer_cash(next, game_, command.amount, deposit)) throw std::runtime_error("Wallet transfer declined");
+    } catch (const CashUncertain&) {
+        transfers_suspended_ = true;
+        throw;
+    }
+    try {
+        record_balance(next, now, delta, message);
+        save_company(save_path_, next);
+    } catch (...) {
+        bool reversed = false;
+        try { reversed = game_.change_player_cash(delta); } catch (...) {}
+        if (!reversed) {
+            // The game accepted the transfer. Keep the corresponding balance and retry saving it.
+            state_ = std::move(next);
+            dirty_ = true;
+            transfers_suspended_ = true;
+            game_.warn("Wallet rollback failed; transfer kept and further wallet transfers suspended");
+        }
+        throw;
+    }
+    state_ = std::move(next);
+    result_ = message;
+}
+
+std::string Company::mutate(CompanyState& next, const Command& command, const Player& player, Seconds now) {
+    const auto found = catalog_.find(command.property);
+    const auto* def = found != catalog_.end() ? &found->second : nullptr;
+    switch (command.action) {
+    case Action::toggle_follow:
+        next.settings.squad_follow = !next.settings.squad_follow;
+        return next.settings.squad_follow ? "Bodyguards following" : "Bodyguards holding position";
+    case Action::set_headquarters: {
+        const auto property = next.properties.find(command.property);
+        if (!def || !def->coords_verified || property == next.properties.end() || !property->second.owned)
+            throw std::runtime_error("Buy this property before making it HQ");
+        next.headquarters = def->id;
+        auto message = "Base of operations: " + def->name;
+        add_activity(next, now, message);
+        return message;
+    }
+    case Action::buy_nearby:
+        def = nearby_property(catalog_, next, player.position);
+        if (!def) throw std::runtime_error("No property for sale within 30 m");
+        [[fallthrough]];
+    case Action::buy:
+        if (def && next.treasury < def->purchase_price) throw std::runtime_error("Deposit $" +
+            std::to_string(def->purchase_price - next.treasury) + " more at HQ");
+        if (def && buy_property(next, *def, now)) return "Purchased " + def->name;
+        break;
+    case Action::buy_base_here:
+    case Action::place: {
+        const auto property = next.properties.find(command.property);
+        if (!def || (def->coords_verified && !next.sites.contains(def->id)) ||
+            (property != next.properties.end() && property->second.owned))
+            throw std::runtime_error("This entrance is fixed");
+        if (!valid_site(player.position)) throw std::runtime_error("Invalid entrance position");
+        for (const auto& [id, site] : catalog_) {
+            if (id != def->id && site.coords_verified && distance_squared(site.coords, player.position) < 100)
+                throw std::runtime_error("Choose a site at least 10 m away");
+        }
+        next.sites[def->id] = player.position;
+        if (command.action == Action::buy_base_here) {
+            if (def->category != Category::hideout || def->coords_verified) throw std::runtime_error("Choose an unplaced base");
+            auto base = *def;
+            base.coords = player.position;
+            base.coords_verified = true;
+            if (!buy_property(next, base, now)) throw std::runtime_error("Deposit more funds at HQ");
+            return (next.headquarters == base.id ? "New HQ: " : "Purchased ") + base.name;
+        }
+        auto message = "Set entrance for " + def->name;
+        add_activity(next, now, message);
+        return message;
+    }
+    case Action::upgrade:
+        if (def && upgrade_property(next, *def, now)) return "Upgraded " + def->name;
+        break;
+    case Action::racket:
+        if (def && select_racket(next, *def, command.text, now)) return "Racket updated";
+        break;
+    case Action::assign:
+        if (assign_member(next, catalog_, command.member, command.role, command.property)) return "Crew assignment updated";
+        break;
+    case Action::call_bodyguard: {
+        const auto member = next.members.find(command.member);
+        if (member == next.members.end() || member->second.status != Status::active)
+            throw std::runtime_error("Bodyguard unavailable");
+        if (!assign_member(next, catalog_, command.member, Role::squad, {}))
+            throw std::runtime_error("Bodyguard limit reached");
+        next.settings.squad_follow = true;
+        auto message = member->second.name + " assigned to follow";
+        add_activity(next, now, message);
+        return message;
+    }
+    case Action::rename:
+        if (auto member = next.members.find(command.member); member != next.members.end() && valid_member_name(command.text)) {
+            member->second.name = command.text;
+            return "Crew member renamed";
+        }
+        break;
+    case Action::wage: {
+        auto member = next.members.find(command.member);
+        if (member == next.members.end() || member->second.status == Status::dead ||
+            command.amount <= 0 || command.amount > unit_price_limit) throw std::runtime_error("Invalid daily wage");
+        member->second.wage_per_day = command.amount;
+        auto message = member->second.name + " earns $" + std::to_string(command.amount) + " / day";
+        add_activity(next, now, message);
+        return message;
+    }
+    case Action::dismiss:
+        if (dismiss_member(next, command.member)) return "Crew member dismissed";
+        break;
+    case Action::settings:
+        if (valid_settings(command.settings) && command.settings.max_active_squad >= squad_size(next)) {
+            next.settings = command.settings;
+            return "Settings saved";
+        }
+        break;
+    default:
+        break;
+    }
+    throw std::runtime_error("Action declined. Check funds, ownership, slots, and verified coordinates.");
+}
+
+void Company::execute(const Command& command, const Player& player, Seconds now, Seconds game_time) {
+    switch (command.action) {
+    case Action::recruit_bodyguard:
+    case Action::recruit: {
+        auto next = state_;
+        if (command.action == Action::recruit_bodyguard) {
+            if (squad_size(next) >= next.settings.max_active_squad) throw std::runtime_error("Bodyguard limit reached");
+            next.settings.squad_follow = true;
+        }
+        const auto known = streamer_.handles();
+        const auto ped = game_.recruit_target(player, known);
+        if (!ped) throw std::runtime_error("No eligible street pedestrian in reach");
+        const auto member = recruit_member(next, *ped, player.handle, known, game_time);
+        if (!member) throw std::runtime_error("Recruitment declined");
+        const auto id = member->id;
+        const auto message = "Recruited " + member->name + (member->role == Role::squad ? " as bodyguard" : " to bench");
+        add_activity(next, now, message);
+        if (!streamer_.attach(*member, ped->handle, player, next.settings.squad_follow, game_)) {
+            throw std::runtime_error("The host could not retain the recruit");
+        }
+        try { save_company(save_path_, next); }
+        catch (...) { streamer_.detach(id, game_); throw; }
+        state_ = std::move(next);
+        dirty_ = false;
+        result_ = message;
+        return;
+    }
+    case Action::deposit:
+    case Action::withdraw:
+        run_transfer(command, now);
+        return;
+    case Action::capture:
+        result_ = "Recorded " + capture_property(draft_path_, player.position, now);
+        return;
+    case Action::save:
+        if (!save()) throw std::runtime_error("Save failed. See the mod log.");
+        result_ = "Company saved";
+        return;
+    case Action::waypoint: {
+        const auto found = catalog_.find(command.property);
+        if (found == catalog_.end() || !found->second.coords_verified || !game_.waypoint(found->second.coords)) {
+            throw std::runtime_error("Waypoint unavailable");
+        }
+        result_ = "Waypoint set";
+        return;
+    }
+    case Action::status:
+        result_ = state_.name + " | Treasury $" + std::to_string(state_.treasury) + " | Crew " + std::to_string(state_.members.size());
+        return;
+    default: {
+        auto next = state_;
+        auto result = mutate(next, command, player, now);
+        if (command.action == Action::toggle_follow || command.action == Action::assign || command.action == Action::rename ||
+            command.action == Action::dismiss || command.action == Action::settings) add_activity(next, now, result);
+        save_company(save_path_, next);
+        if (command.action == Action::place || command.action == Action::buy_base_here) {
+            auto& site = catalog_.at(command.property);
+            site.coords = next.sites.at(command.property);
+            site.coords_verified = true;
+        }
+        state_ = std::move(next);
+        dirty_ = false;
+        result_ = std::move(result);
+        return;
+    }
+    }
+}
+
+void Company::tick(Seconds now) {
+    if (quiesced_) return;
+    auto commands = commands_.drain();
+    if (preparing_unload_ || std::ranges::any_of(commands, [](const auto& command) { return command.action == Action::prepare_unload; })) {
+        preparing_unload_ = true;
+        quiesced_ = shutdown();
+        result_ = quiesced_ ? "World cleanup complete" : "Waiting for world cleanup";
+        publish();
+        return;
+    }
+    const auto player = game_.player();
+    if (!player) {
+        if (!commands.empty() || wallet_) {
+            wallet_.reset();
+            result_ = "Waiting for a story player";
+            if (!commands.empty()) game_.notify(result_);
+            publish();
+        }
+        return;
+    }
+    auto clock = game_.game_time();
+    if (!clock && !warned_clock_) {
+        game_.warn("Game clock unavailable; paydays use wall-clock time");
+        warned_clock_ = true;
+    }
+    const auto previous_source = state_.clock_source;
+    const auto previous_payday = state_.last_payday;
+    const auto payday = tick_economy(state_, catalog_, clock ? ClockSource::game : ClockSource::wall, clock.value_or(now), now);
+    bool changed = previous_source != state_.clock_source || previous_payday != state_.last_payday;
+    if (payday.cycles) game_.notify(state_.activity.back().message);
+    if (recover_members(state_, now)) {
+        game_.notify(state_.activity.back().message);
+        changed = true;
+    }
+    dirty_ = dirty_ || changed;
+    for (const auto& command : commands) {
+        try { execute(command, *player, now, clock.value_or(now)); }
+        catch (const std::exception& e) { result_ = e.what(); }
+        game_.notify(result_);
+        changed = true;
+    }
+    if (streamer_.reconcile(state_, catalog_, *player, now, game_)) {
+        dirty_ = true;
+        changed = true;
+    }
+    game_.maintain_roles(state_.settings.protect_player);
+    blips_.reconcile(desired_markers(state_, catalog_, streamer_), game_);
+    const auto wallet = game_.player_cash();
+    const auto balance = !transfers_suspended_ && wallet && *wallet >= 0 ? wallet : std::nullopt;
+    if (balance != wallet_) {
+        wallet_ = balance;
+        changed = true;
+    }
+    if (changed) publish();
+    if (dirty_ && (now < last_save_attempt_ || now - last_save_attempt_ >= 5)) {
+        last_save_attempt_ = now;
+        save();
+    }
+}
+
+bool Company::shutdown() noexcept {
+    bool markers = false, entities = false;
+    try { markers = blips_.clear(game_); } catch (...) {}
+    try { entities = streamer_.clear(game_); } catch (...) {}
+    const auto saved = !dirty_ || save();
+    return markers && entities && saved;
+}
+
+void Company::flush() noexcept { if (dirty_) save(); }
+
+}
