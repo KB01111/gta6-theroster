@@ -11,6 +11,12 @@ namespace shellco::test {
 #define CHECK(condition) do { if (!(condition)) throw std::runtime_error(#condition); } while (false)
 
 struct MockGameBackend final : IGameBackend {
+    std::map<std::string, Position> routes;
+    std::vector<PedestrianSample> walkers;
+    std::vector<Position> doors;
+    std::span<const Position> known_entrances() const override { return doors; }
+    std::vector<PedestrianSample> pedestrians() const override { return walkers; }
+    std::map<std::string, Position> nearby_interiors() const override { return routes; }
     std::map<EntityHandle, EntityState> entities;
     std::map<MarkerHandle, Marker> markers;
     std::optional<PedCandidate> target;
@@ -40,7 +46,9 @@ struct MockGameBackend final : IGameBackend {
     }
 
     std::optional<Player> player() override { return current_player; }
-    std::optional<PedCandidate> recruit_target(const Player&, std::span<const EntityHandle>) override { return target; }
+    EntityHandle focus{};
+    EntityHandle interaction_target() override { return focus; }
+    std::optional<PedCandidate> recruit_target(const Player&, std::span<const EntityHandle>, EntityHandle = 0) override { return target; }
     EntityState entity_state(EntityHandle id) override {
         const auto it = entities.find(id);
         return it == entities.end() ? EntityState::missing : it->second;

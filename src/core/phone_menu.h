@@ -10,7 +10,7 @@ class PhoneMenu {
 public:
     enum class Button { up, down, left, right, select, back, erase, character, append, route };
     enum class View : unsigned { overview, crew, properties, settings };
-    enum class Page { list, member, equipment, property, assign_property, staff, ledger, bases, gang };
+    enum class Page { list, member, equipment, property, assign_property, staff, ledger, bases, gang, walk_in, sale, recruit };
     struct Row {
         std::string label;
         std::string detail;
@@ -24,6 +24,7 @@ public:
     PhoneMenu(const PhoneMenu&) = delete;
     PhoneMenu& operator=(const PhoneMenu&) = delete;
     void open(Company&);
+    void interact(Company&, FocusTarget);
     void sync(const Company&);
     bool input(Button button, char character = 0);
     View view() const { return view_; }
@@ -46,6 +47,7 @@ private:
     void overview(const Snapshot&);
     void crew(const Snapshot&);
     void properties(const Snapshot&);
+    void shift(const PropertyDef&, const PropertyState&);
     void settings(const Snapshot&);
     void show(Page, MemberId member = 0, std::string property = {});
     void start_edit(Command, std::string prompt, std::string initial = {});
@@ -58,6 +60,7 @@ private:
     View view_{View::overview};
     Page page_{Page::list};
     MemberId member_{};
+    EntityHandle focus_{};
     std::string property_;
     Role pending_role_{Role::guard};
     std::vector<Row> rows_;

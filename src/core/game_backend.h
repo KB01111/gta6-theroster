@@ -12,6 +12,19 @@ namespace shellco {
 struct Player {
     EntityHandle handle{};
     Position position;
+    bool indoors{};
+    bool exploring{};
+};
+
+struct FocusTarget {
+    EntityHandle handle{};
+    MemberId member{};
+};
+
+struct PedestrianSample {
+    std::pair<std::uint64_t, std::uint64_t> identity;
+    Position position;
+    int interior{};
 };
 
 struct PedCandidate {
@@ -38,9 +51,13 @@ class CashUncertain : public std::runtime_error { using std::runtime_error::runt
 
 class IGameBackend {
 public:
+    virtual std::map<std::string, Position> nearby_interiors() const { return {}; }
+    virtual std::span<const Position> known_entrances() const { return {}; }
+    virtual std::vector<PedestrianSample> pedestrians() const { return {}; }
     virtual ~IGameBackend() = default;
     virtual std::optional<Player> player() = 0;
-    virtual std::optional<PedCandidate> recruit_target(const Player&, std::span<const EntityHandle>) = 0;
+    virtual EntityHandle interaction_target() = 0;
+    virtual std::optional<PedCandidate> recruit_target(const Player&, std::span<const EntityHandle>, EntityHandle focus = 0) = 0;
     virtual EntityState entity_state(EntityHandle) = 0;
     virtual bool near_player(EntityHandle, const Player&, float radius) = 0;
     virtual bool adopt(EntityHandle) = 0;

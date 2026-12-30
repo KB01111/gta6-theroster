@@ -44,6 +44,8 @@ private:
     int subscription_{};
     int title_layer_{};
     int panel_layer_{};
+    int prompt_layer_{};
+    bool prompt_gear_{};
     int owner_{};
     bool selected_{};
     bool displaying_{};

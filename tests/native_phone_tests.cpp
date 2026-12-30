@@ -20,6 +20,7 @@ VhEventHandler on_event{};
 void* event_context{};
 uint32_t tile{}, focused{}, pad_mask{}, owner_mask{};
 bool visible{}, owner{};
+BYTE trigger{};
 bool valid_calls{true};
 int held{}, layers{}, draws{}, recordings{}, frees{};
 std::vector<std::string> labels;
@@ -45,6 +46,7 @@ VH_API BOOL phoneScreenOpen() { return visible; }
 VH_API BOOL phoneScreenShow(int) { return TRUE; }
 VH_API BOOL getFlowState(VhFlow*) { return FALSE; }
 VH_API int getPadKind() { return 1; }
+VH_API BOOL getPadState(VhPad* pad) { pad->leftTrigger = trigger; return TRUE; }
 VH_API BOOL keyIsDown(int key) { return held == key; }
 VH_API void blockGameInput(uint32_t mask) { owner_mask = mask; }
 VH_API int inputOwnerPush(HMODULE, const char*, uint32_t mask) {
@@ -191,6 +193,8 @@ int main() try {
     frame(VK_GAMEPAD_B);
     frame(VK_GAMEPAD_DPAD_RIGHT);
     frame(VK_GAMEPAD_DPAD_DOWN);
+    CHECK(shows("Walk-in properties"));
+    frame(VK_GAMEPAD_DPAD_DOWN);
     CHECK(shows("Coin Laundry") && shows("$1,000") && shows("X   Set GPS"));
     frame(VK_GAMEPAD_X);
     company.tick(104);
@@ -203,11 +207,85 @@ int main() try {
     frame();
     CHECK(shows("GPS to Coin Laundry"));
     for (int i = 0; i < 10; ++i) frame(VK_GAMEPAD_DPAD_DOWN);
-    CHECK(shows("9 / 9") && shows("Palm Estate") && shows("$50,000"));
+    CHECK(shows("10 / 10") && shows("Palm Estate") && shows("$50,000"));
     frame(VK_GAMEPAD_DPAD_RIGHT);
     CHECK(shows("For sale pins"));
+    game.current_player->indoors = true;
+    company.tick(106);
+    frame(VK_GAMEPAD_DPAD_LEFT);
+    frame(VK_GAMEPAD_DPAD_DOWN);
+    frame(VK_GAMEPAD_A);
+    CHECK(shows("Interior detected") && shows("List hideout"));
+    frame(VK_GAMEPAD_DPAD_DOWN);
+    frame(VK_GAMEPAD_A);
+    company.tick(107);
+    frame();
+    CHECK(shows("Safehouse 1") && shows("Deposit $1,499"));
+    frame(VK_GAMEPAD_DPAD_DOWN);
+    frame(VK_GAMEPAD_DPAD_DOWN);
+    frame(VK_GAMEPAD_A);
+    company.tick(108);
+    frame();
+    CHECK(game.cash == 500 && company.snapshot()->state.treasury == 1500);
+    CHECK(shows("Buy $1,500"));
+    frame(VK_GAMEPAD_A);
+    company.tick(109);
+    frame();
+    CHECK(company.snapshot()->state.headquarters == "walkin-base-1");
+    for (int i = 0; i < 20; ++i) frame(VK_GAMEPAD_DPAD_DOWN);
+    CHECK(shows("Sell property"));
+    frame(VK_GAMEPAD_A);
+    CHECK(shows("Keep property") && shows("+$750"));
+    frame(VK_GAMEPAD_A);
+    CHECK(shows("Work a shift") && company.snapshot()->state.headquarters == "walkin-base-1");
+    for (int i = 0; i < 20; ++i) frame(VK_GAMEPAD_DPAD_DOWN);
+    frame(VK_GAMEPAD_A);
+    for (int i = 0; i < 6; ++i) frame(VK_GAMEPAD_DPAD_DOWN);
+    CHECK(shows("Confirm sale"));
+    frame(VK_GAMEPAD_A);
+    company.tick(110);
+    frame();
+    CHECK(company.snapshot()->state.treasury == 750 && company.snapshot()->state.headquarters.empty());
+    CHECK(shows("Remove listing"));
+    frame(VK_GAMEPAD_B);
     frame(VK_ESCAPE);
     CHECK(!owner && !phone.panel_open());
+    frame();
+    frame();
+    trigger = 180;
+    game.focus = 42;
+    frame();
+    CHECK(shows("D-pad Right   Gear & weapons") && !owner);
+    frame(VK_GAMEPAD_DPAD_RIGHT);
+    CHECK(phone.panel_open() && shows("Armor vest"));
+    trigger = 0;
+    frame(VK_GAMEPAD_B);
+    frame(VK_GAMEPAD_B);
+    frame(VK_GAMEPAD_B);
+    frame();
+    CHECK(!phone.panel_open());
+    trigger = 200;
+    game.focus = 43;
+    frame();
+    CHECK(shows("D-pad Right   Recruit"));
+    frame(VK_GAMEPAD_DPAD_RIGHT);
+    CHECK(shows("Recruit bodyguard"));
+    trigger = 0;
+    frame(VK_GAMEPAD_A);
+    company.tick(111);
+    frame();
+    CHECK(company.snapshot()->state.members.size() == 1);
+    CHECK(company.snapshot()->result == "Target left / focus again");
+    game.target->handle = 43;
+    game.entities[43] = EntityState::alive;
+    frame(VK_GAMEPAD_A);
+    company.tick(112);
+    frame();
+    CHECK(company.snapshot()->state.members.size() == 2 && shows("Duke 1922"));
+    frame(VK_GAMEPAD_A);
+    company.tick(113);
+    frame();
+    CHECK(game.equipment.at(43).weapon == service_pistol);
     CHECK(phone.shutdown() && !on_event && !tile && frees == layers && valid_calls);
     std::cout << "PASS Native phone and F6 frames, controls and cleanup\n";
 } catch (const std::exception& e) {

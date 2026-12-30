@@ -19,12 +19,22 @@ public:
     static bool supported_build();
     void phone(NativePhone* phone) { phone_ = phone; }
     bool cleanup() noexcept;
+    void scan_interiors(bool enabled);
+    void prune_looks(const CompanyState&);
+    std::map<std::string, Position> nearby_interiors() const override;
+    std::vector<PedestrianSample> pedestrians() const override;
 #ifndef SHELLCO_VISE
+    std::span<const Position> known_entrances() const override {
+        // Street side of a two-way pedestrian crossing on Suspect Native 3.2.0.
+        static constexpr Position doors[] = {{-2812.59f, -6321.16f, 4.34f, 0}};
+        return doors;
+    }
     void enter_reload_handler() noexcept { reload_thread_ = std::this_thread::get_id(); }
 #endif
 
     std::optional<Player> player() override;
-    std::optional<PedCandidate> recruit_target(const Player&, std::span<const EntityHandle>) override;
+    EntityHandle interaction_target() override;
+    std::optional<PedCandidate> recruit_target(const Player&, std::span<const EntityHandle>, EntityHandle focus = 0) override;
     bool near_player(EntityHandle, const Player&, float radius) override;
     EntityState entity_state(EntityHandle) override;
     bool adopt(EntityHandle) override;
@@ -73,6 +83,8 @@ private:
         bool convoy_waiting{};
 #ifndef SHELLCO_VISE
         std::vector<OutfitKey> pending_outfit;
+        std::uint32_t saved_look{};
+        MemberId outfit_owner{};
 #endif
     };
     struct MapEntry {
@@ -97,6 +109,17 @@ private:
     bool sync_marker(MapEntry&, const Marker&);
 
     Logger& logger_;
+    struct RoutePin { Position point; unsigned number; };
+    std::map<int, RoutePin> routes_;
+    std::map<int, unsigned> route_attempts_;
+    unsigned route_cooldown_{};
+    Position scan_origin_{};
+    std::optional<Position> street_;
+    std::size_t sample_{};
+    unsigned route_number_{};
+    int path_{-1}, path_room_{}, path_frames_{};
+    std::chrono::steady_clock::time_point rescan_{};
+    void clear_path();
     NativePhone* phone_{};
 #ifdef SHELLCO_VISE
     const std::thread::id thread_{std::this_thread::get_id()};
@@ -107,11 +130,17 @@ private:
     EntityHandle next_entity_{1};
     EntityHandle current_player_{};
     Entity player_ped_;
+    Entity focused_ped_{};
+    EntityHandle focus_token_{};
+    std::uint64_t focus_model_{};
     Entity last_vehicle_{};
     std::chrono::steady_clock::time_point next_boarding_{};
     std::vector<Entity> escort_groups_;
     Hash relationship_group_{};
     std::map<EntityHandle, PedEntry> peds_;
+#ifndef SHELLCO_VISE
+    std::map<MemberId, std::uint32_t> looks_;
+#endif
     std::vector<Ped> released_ambient_;
     std::map<MarkerHandle, MapEntry> markers_;
     std::set<std::string, std::less<>> warnings_;

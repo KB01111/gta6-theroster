@@ -27,6 +27,11 @@ bool needs_replacement(const Marker& current, const Marker& desired) {
 
 DesiredMarkers desired_markers(const CompanyState& state, const Catalog& catalog, const Streamer& streamer) {
     DesiredMarkers result;
+    if (state.settings.entrance_blips) {
+        for (const auto& [id, entrance] : state.sites)
+            if (id.starts_with("entry-") && !catalog.contains(id))
+                result.emplace("entrance/" + id, Marker{entrance, 0, MarkerStyle::hideout, entrance_name(id) + " | Entry observed"});
+    }
     for (const auto& [id, def] : catalog) {
         if (!def.coords_verified || !valid_position(def.coords)) continue;
         auto property = state.properties.find(id);
@@ -35,7 +40,7 @@ DesiredMarkers desired_markers(const CompanyState& state, const Catalog& catalog
             marker.style = MarkerStyle::alert;
             marker.label = "Patrol | " + def.name;
         } else if (property == state.properties.end() || !property->second.owned) {
-            if (!state.settings.sale_blips) continue;
+            if (id.starts_with("walkin-") ? !state.settings.entrance_blips : !state.settings.sale_blips) continue;
             marker.label = def.name + " | For sale " + dollars(def.purchase_price);
         } else {
             const auto& owned = property->second;

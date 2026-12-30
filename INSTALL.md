@@ -43,7 +43,13 @@ Yellow pins show asking prices. A gold safehouse marks HQ. Other owned propertie
 
 Site figures show daily income minus upkeep, before company payroll. On an owned property, check the daily change beside each racket. If the wallet covers an upgrade shortfall, **Deposit** transfers exactly that amount. Select **Upgrade** separately to confirm the purchase.
 
-Open **Choose a first property** or **Sites** to see buildings sorted by price. **Browse bases** lists hideouts and owned businesses. All eight sites have fixed map pins. Use **Set waypoint** to visit. **Can fund** means the wallet covers the shortfall. Select **Deposit** to transfer that exact amount. For a larger purchase, **Deposit amount** lets you fund it in stages from the same page. Once the company can pay, the site shows **Ready**. Select **Buy** to complete the purchase. These are operating locations in the existing world, without new interiors.
+Open **Choose a first property** or **Sites** to see buildings sorted by price. **Browse bases** lists hideouts and owned businesses. All eight sites have fixed map pins. Use **Set waypoint** to visit. **Can fund** means the wallet covers the shortfall. Select **Deposit** to transfer that exact amount. For a larger purchase, **Deposit amount** lets you fund it in stages from the same page. Once the company can pay, the site shows **Ready**. Select **Buy** to complete the purchase. The eight fixed pins mark operating locations. Some have no accessible interior.
+
+**Sites → Walk-in properties** lets you buy up to 12 additional locations. Enter an accessible building on foot outside missions and look for **Interior detected**. Pick a spot near the door that you can return to. Choose **Buy hideout** ($1,500, $200/day before wages) or **Buy business** ($3,000, $500/day before wages). Deposit any shortfall first. Your saved pin marks where you stood. Keep walk-ins at least 25 m apart. The game controls door access, so avoid temporary locations.
+
+To scout without spending, select **List hideout** or **List business** instead. The location appears under **For sale** with a GPS destination. Open its listing to buy later or choose **Remove listing** to free the slot. The twelve slots include saved listings and purchases.
+
+Return inside within 12 m of a saved pin and open **Walk-in properties**. The first row opens the property directly. For any owned site you can also use **Sites → Owned → [property] → Work a shift** within 12 m. Walk-ins require you to be inside. Each shift adds $150 per level to the treasury and gives active staff there 20 XP. Each property gets one shift per payday.
 
 | Hideout | Purchase | Initial guard slots | Daily income before upkeep |
 | --- | ---: | ---: | ---: |
@@ -64,7 +70,19 @@ Choose **Post at HQ** on a bodyguard to switch them to guard duty. From the HQ p
 
 Open **Crew → [member] → Gear & vehicle** from the phone or F6. Use the D-pad and A to choose gear. B returns to that member. Assignments are free and saved per person. Members on the bench or away from your location receive their gear when they next appear.
 
-The gang and turf build upgrades older saves to schema 6 on the next save. Back up your company data before upgrading. Version 0.6.0 reads through schema 5 and cannot load a schema 6 save.
+Use **Sell property** from the property page, even from a distance. **Keep property** cancels. **Confirm sale** credits half the purchase and upgrade costs to your treasury and resets upgrades, turf and rackets. Manual staff move to the bench and automatic staff take new assignments. Selling your HQ clears its designation. Finish or cancel patrols involving the property first. Sold walk-ins remain listed until you remove them.
+
+**Walk-in pins** is on by default. Walk outdoors off mission and allow about 20 seconds for the nearby scan. **Sites → Walk-in properties** lists up to 16 **Possible walk-in** suggestions. Select one to set GPS. These unconfirmed routes never create minimap pins and may end outside a building or behind a locked door.
+
+Enter a building on foot and stay inside for two seconds to remember the doorway. The map remembers up to 32 visited entrances. Listing or buying a nearby walk-in replaces its discovery pin. **Setup → Walk-in pins** controls scanning, visited pins and unowned walk-in listings separately from **For sale pins**.
+
+On Suspect Native, hold **LT** within 5 m of a person until the interaction prompt appears. Use **D-pad Right** for recruitment or crew equipment. Release LT and choose with A. A new recruit goes directly to gear selection. If your target leaves, focus again. Story characters and combatants are excluded.
+
+On Native, blue **Entry observed** markers also appear when a nearby pedestrian walks from outdoors into the same interior for two consecutive samples. The pin marks their last outdoor position. Turn off **Setup → Route suggestions** to hide unconfirmed routes from the list. NPC access does not guarantee player access or continuing availability during missions.
+
+Native keeps complete recruit outfits for repeat spawns during a session. On a fresh game launch the plugin restores individual saved pieces. The game may decline some items.
+
+Versions 0.7.x and 0.8.x upgrade company saves to schema 7. Back up company data first. Restore the matching backup if you downgrade.
 
 - **Duke 1922** assigns a service pistol. **Copy my weapon** uses your equipped weapon type. Draw it before opening F6. Close the panel to let the game load it. **Original weapon** restores the recruitment selection.
 - **Armor vest** adds 100 to maximum health on deployment. It does not refill continuously.

@@ -26,12 +26,36 @@ void PhoneMenu::open(Company& company) {
     show(Page::list);
 }
 
+void PhoneMenu::interact(Company& company, FocusTarget target) {
+    open(company);
+    view_ = View::crew;
+    focus_ = target.handle;
+    show(target.member ? Page::equipment : Page::recruit, target.member);
+}
+
 void PhoneMenu::sync(const Company& company) {
     const auto next = company.snapshot();
     if (next == snapshot_) return;
+    const auto previous = snapshot_;
     snapshot_ = next;
     if (pending_) message_ = next->result;
+    const bool adding_site = pending_ && page_ == Page::walk_in && previous;
+    const bool hired = pending_ && page_ == Page::recruit && next->hire.handle == focus_ &&
+        next->state.members.contains(next->hire.member);
     pending_ = false;
+    if (hired) return show(Page::equipment, next->hire.member);
+    if ((page_ == Page::property || page_ == Page::sale) && !next->catalog.contains(property_)) return show(Page::list);
+    if (page_ == Page::sale && (!next->state.properties.contains(property_) || !next->state.properties.at(property_).owned)) {
+        owned_filter_ = false;
+        return show(Page::property, 0, property_);
+    }
+    if (adding_site) {
+        for (const auto& [id, def] : next->catalog)
+            if (id.starts_with("walkin-") && !previous->catalog.contains(id)) {
+                owned_filter_ = next->state.properties.contains(id) && next->state.properties.at(id).owned;
+                return show(Page::property, 0, id);
+            }
+    }
     if ((page_ == Page::member || page_ == Page::equipment) && !snapshot_->state.members.contains(member_))
         return show(Page::list);
     if (page_ == Page::staff) {
@@ -92,10 +116,13 @@ bool PhoneMenu::can_route() const {
 std::string PhoneMenu::context() const {
     const auto& state = snapshot_->state;
     if (page_ == Page::gang) return state.name;
+    if (page_ == Page::recruit) return "Street recruitment";
     if (page_ == Page::staff) return pending_role_ == Role::guard ? "Choose a guard" : "Choose a manager";
     if (page_ == Page::assign_property) return "Choose a posting";
     if (page_ == Page::ledger) return "Transactions";
     if (page_ == Page::bases) return "Bases";
+    if (page_ == Page::walk_in) return "Walk-in properties";
+    if (page_ == Page::sale) return "Sell " + snapshot_->catalog.at(property_).name;
     if (page_ == Page::property && snapshot_->catalog.contains(property_)) return snapshot_->catalog.at(property_).name;
     if ((page_ == Page::member || page_ == Page::equipment) && state.members.contains(member_))
         return state.members.at(member_).name;
@@ -212,6 +239,15 @@ void PhoneMenu::overview(const Snapshot& snapshot) {
 
 void PhoneMenu::crew(const Snapshot& snapshot) {
     const auto& state = snapshot.state;
+    if (page_ == Page::recruit) {
+        auto hire = action(Action::recruit_bodyguard);
+        hire.focus = focus_;
+        command("Recruit bodyguard", hire, "$100/day / Choose gear next");
+        hire.action = Action::recruit_auto;
+        command("Recruit for auto duty", hire, "$100/day / Auto assignment");
+        add("Stay within 5 m", "Only the selected person can join");
+        return;
+    }
     if (page_ == Page::assign_property) {
         for (const auto& [id, def] : snapshot.catalog) {
             const auto p = state.properties.find(id);
@@ -352,8 +388,82 @@ void PhoneMenu::crew(const Snapshot& snapshot) {
     }
 }
 
+void PhoneMenu::shift(const PropertyDef& def, const PropertyState& site) {
+    if (site.shift_done) {
+        add("Shift complete", "Next shift after payday");
+        return;
+    }
+    auto work = action(Action::work_shift);
+    work.property = def.id;
+    command("Work a shift", work, def.id.starts_with("walkin-") ? "Inside / +20 staff XP" : "At pin / +20 staff XP");
+    rows_.back().value = "+" + dollars(150 * site.level);
+}
+
 void PhoneMenu::properties(const Snapshot& snapshot) {
     const auto& state = snapshot.state;
+    if (page_ == Page::sale) {
+        const auto& def = snapshot.catalog.at(property_);
+        const auto& site = state.properties.at(property_);
+        auto sale = action(Action::sell);
+        sale.property = property_;
+        sale.amount = sale_price(def, site.level);
+        add("Keep property", "Go back without selling", [this] { show(Page::property, 0, property_); });
+        add("Treasury credit", "Half the site and upgrade costs");
+        rows_.back().value = "+" + dollars(sale.amount);
+        add("Crew stays hired", "Auto crew reassign / others bench");
+        add("Site resets", "Lose upgrades, turf and rackets");
+        if (state.headquarters == property_) add("HQ will clear", "Choose another HQ under Sites");
+        if (state.patrol.home == property_ || state.patrol.checkpoint == property_)
+            add("On patrol route", "Finish or cancel before selling");
+        else command("Confirm sale", sale, "Return site to For sale");
+        return;
+    }
+    if (page_ == Page::walk_in) {
+        if (const auto here = snapshot.catalog.find(snapshot.current_walk_in); here != snapshot.catalog.end()) {
+            const auto& id = here->first;
+            const bool owned = state.properties.contains(id) && state.properties.at(id).owned;
+            add(here->second.name, owned ? "Manage this property" : "View saved listing",
+                [this, id] { show(Page::property, 0, id); });
+            rows_.back().destination = id;
+            if (owned) shift(here->second, state.properties.at(id));
+        } else {
+            if (snapshot.indoors) add("Interior detected", "Buy or list this spot");
+            else add("Enter a building", "On foot / outside missions");
+            for (bool business : {false, true}) {
+                auto list = action(Action::list_room);
+                list.text = business ? "business" : "hideout";
+                command(business ? "List business" : "List hideout", list, "Free / save under For sale");
+            }
+            for (bool business : {false, true}) {
+                const auto def = walk_in_site(business, 1, {});
+                auto buy = action(Action::buy_room);
+                buy.text = business ? "business" : "hideout";
+                command(business ? "Buy business" : "Buy hideout", buy,
+                        dollars(def.base_daily_income - def.base_upkeep) + "/day before wages");
+                rows_.back().value = dollars(def.purchase_price);
+                const auto need = def.purchase_price - state.treasury;
+                if (need > 0) {
+                    auto deposit = action(Action::deposit);
+                    deposit.amount = need;
+                    command("Deposit " + dollars(need), deposit, "From wallet / then select Buy");
+                } else add("Fully funded", "Select Buy above to purchase");
+            }
+        }
+        for (const auto& [id, point] : state.sites) {
+            if (!id.starts_with("entry-") || snapshot.catalog.contains(id)) continue;
+            auto route = action(Action::waypoint);
+            route.property = id;
+            command(entrance_name(id), route, "Entry observed / Set GPS");
+            rows_.back().destination = id;
+        }
+        for (const auto& [id, point] : snapshot.nearby) {
+            auto route = action(Action::waypoint);
+            route.property = id;
+            command("Possible walk-in " + id.substr(6), route, "Walking route / Check door");
+            rows_.back().destination = id;
+        }
+        return;
+    }
     if (page_ == Page::staff) {
         for (const auto& [id, member] : state.members) {
             if (member.status != Status::active || (member.role == pending_role_ && member.assigned_property_id == property_)) continue;
@@ -404,10 +514,13 @@ void PhoneMenu::properties(const Snapshot& snapshot) {
             }
             command("Buy " + dollars(def.purchase_price), property_command(Action::buy),
                     "Treasury " + dollars(state.treasury) + (need > 0 ? " / Need " + dollars(need) : " / Ready"));
-            if (state.sites.contains(property_)) command("Move entrance here", property_command(Action::place), "Locks after purchase");
+            if (property_.starts_with("walkin-"))
+                command("Remove listing", property_command(Action::remove_listing), "Forget this site and pin");
+            else if (state.sites.contains(property_)) command("Move entrance here", property_command(Action::place), "Locks after purchase");
         }
         else {
             const auto& p = found->second;
+            if (def.coords_verified) shift(def, p);
             if (state.headquarters == property_) add("Base of operations", "Active HQ");
             else command("Make headquarters", property_command(Action::set_headquarters), "Move the HQ marker here");
             add("Level " + std::to_string(p.level) + " / " + std::to_string(def.max_level),
@@ -456,11 +569,14 @@ void PhoneMenu::properties(const Snapshot& snapshot) {
                 const auto change = property_projection(state, def, racket).net() - plan.net();
                 command("Start " + racket, std::move(cmd), std::string(change > 0 ? "+" : "") + dollars(change) + " / day vs current");
             }
+            add("Sell property", "Review sale before confirming", [this] { show(Page::sale, 0, property_); });
+            rows_.back().value = dollars(sale_price(def, p.level));
         }
         return;
     }
     add(owned_filter_ ? "Owned" : "For sale", owned_filter_ ? "Show properties for sale" : "Show owned properties",
         [this] { owned_filter_ = !owned_filter_; refresh(); });
+    add("Walk-in properties", "Buy a building from inside", [this] { show(Page::walk_in); });
     std::vector<const PropertyDef*> sites;
     for (const auto& [id, def] : snapshot.catalog) sites.push_back(&def);
     std::ranges::stable_sort(sites, {}, &PropertyDef::purchase_price);
@@ -482,7 +598,7 @@ void PhoneMenu::properties(const Snapshot& snapshot) {
         if (def.coords_verified) rows_.back().destination = id;
         rows_.back().value = owned ? dollars(property_projection(state, def).net()) + "/day" : dollars(def.purchase_price);
     }
-    if (rows_.size() == 1) add(owned_filter_ ? "No owned properties" : "No properties for sale");
+    if (rows_.size() == 2) add(owned_filter_ ? "No owned properties" : "No properties for sale");
 }
 
 void PhoneMenu::settings(const Snapshot& snapshot) {
@@ -503,7 +619,13 @@ void PhoneMenu::settings(const Snapshot& snapshot) {
     update("Squad map markers", next, yes(current.squad_blips));
     next = current;
     next.sale_blips = !current.sale_blips;
-    update("For sale pins", next, current.sale_blips ? "On / Show all sites" : "Off / Owned sites only");
+    update("For sale pins", next, current.sale_blips ? "On / Fixed sites" : "Off / Hide fixed listings");
+    next = current;
+    next.entrance_blips = !current.entrance_blips;
+    update("Walk-in pins", next, current.entrance_blips ? "On / Observed entrances" : "Off / Owned still shown");
+    next = current;
+    next.route_blips = !current.route_blips;
+    update("Route suggestions", next, current.route_blips ? "On / Sites list only" : "Off / Observed only");
     add("Streaming radius", std::to_string(static_cast<int>(current.spawn_radius)) + " m spawn / " +
         std::to_string(static_cast<int>(current.despawn_radius)) + " m release", [this, current] {
             auto cmd = action(Action::settings);
@@ -587,7 +709,7 @@ bool PhoneMenu::input(Button button, char character) {
         return true;
     }
     if (button == Button::back || button == Button::erase) {
-        if (page_ == Page::list) return false;
+        if (page_ == Page::list || page_ == Page::recruit) return false;
         else if (page_ == Page::equipment || page_ == Page::assign_property) {
             const bool gear = page_ == Page::equipment;
             show(Page::member, member_);
@@ -596,7 +718,7 @@ bool PhoneMenu::input(Button button, char character) {
                 if (row != rows_.end()) selection_ = static_cast<std::size_t>(row - rows_.begin());
             }
         }
-        else if (page_ == Page::staff) show(Page::property, 0, property_);
+        else if (page_ == Page::staff || page_ == Page::sale) show(Page::property, 0, property_);
         else if (page_ == Page::property) {
             const auto previous = property_;
             const auto found = snapshot_->state.properties.find(property_);

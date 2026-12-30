@@ -28,12 +28,12 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(MemberRecord, id, name, model, appearance, ou
     rank, xp, loyalty, wage_per_day, weapon_loadout, max_hp, armor, status, recovery_end_time, recruited_at_game_time, origin_note, kit, auto_duty)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(PropertyDef, id, name, category, coords, coords_verified, purchase_price,
     base_daily_income, base_upkeep, max_level, guard_slots_base, guard_slots_per_level, allows_manager, available_rackets, blip_style)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(PropertyState, owned, level, active_racket, manager_member_id, assigned_guard_ids, unpaid_cycles, control, patrolled)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(PropertyState, owned, level, active_racket, manager_member_id, assigned_guard_ids, unpaid_cycles, control, patrolled, shift_done)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Patrol, home, checkpoint, leg)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Transaction, time, amount, balance, description)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(ActivityEvent, time, message)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Settings, max_active_squad, permadeath, squad_blips, squad_follow, protect_player,
-    spawn_radius, despawn_radius, recovery_duration, recovery_cost, max_catchup_days, sale_blips)
+    spawn_radius, despawn_radius, recovery_duration, recovery_cost, max_catchup_days, sale_blips, entrance_blips, route_blips)
 
 namespace {
 
@@ -135,6 +135,8 @@ CompanyState decode_company(Json j) {
     j.at("last_payday").get_to(state.last_payday);
     auto& settings = j.at("settings");
     if (!settings.contains("sale_blips")) settings["sale_blips"] = true;
+    if (!settings.contains("entrance_blips")) settings["entrance_blips"] = true;
+    if (!settings.contains("route_blips")) settings["route_blips"] = true;
     settings.get_to(state.settings);
     validate_types(j.at("settings"), state.settings);
     if (!valid_text(state.name, 96) || !in_range(state.treasury, balance_limit) || !state.next_member_id ||
@@ -166,6 +168,7 @@ CompanyState decode_company(Json j) {
             !state.members.emplace(m.id, std::move(m)).second) invalid("member record");
     }
     for (auto entry : array(j, "properties", catalog_limit)) {
+        if (version < 7) entry["shift_done"] = false;
         if (version < 6) {
             entry["control"] = 0;
             entry["patrolled"] = false;

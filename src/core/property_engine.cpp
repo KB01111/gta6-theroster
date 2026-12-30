@@ -4,6 +4,16 @@
 #include <limits>
 
 namespace shellco {
+
+PropertyDef walk_in_site(bool business, int number, Position coords) {
+    const auto suffix = std::to_string(number);
+    return {(business ? "walkin-shop-" : "walkin-base-") + suffix,
+            (business ? "Local Business " : "Safehouse ") + suffix,
+            business ? Category::front_business : Category::hideout, coords, true,
+            business ? 3000 : 1500, business ? 650 : 300, business ? 150 : 100,
+            4, business ? 1 : 2, 1, true, {"protection", "hospitality"}, "category"};
+}
+
 namespace {
 
 int racket_bonus(std::string_view racket) {
@@ -79,6 +89,13 @@ int guard_slots(const PropertyDef& def, int level) {
 
 Money upgrade_cost(const PropertyDef& def, int current_level) {
     return def.purchase_price * (current_level + 1) / 2;
+}
+
+Money sale_price(const PropertyDef& def, int current_level) {
+    Money invested = def.purchase_price;
+    for (int level = 1; level < std::min(current_level, def.max_level); ++level)
+        invested += upgrade_cost(def, level);
+    return invested / 2;
 }
 
 bool buy_property(CompanyState& state, const PropertyDef& def, Seconds now) {
@@ -180,6 +197,7 @@ Payday tick_economy(CompanyState& state, const Catalog& catalog, ClockSource sou
                              (missed ? " / Unpaid crew" : " / No guard"));
             }
             property.patrolled = false;
+            property.shift_done = false;
             if (!missed) property.unpaid_cycles = 0;
             else if (property.unpaid_cycles != std::numeric_limits<std::uint32_t>::max()) ++property.unpaid_cycles;
         }

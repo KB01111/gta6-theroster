@@ -13,6 +13,10 @@ namespace shellco {
 
 using MemberId = std::uint64_t;
 using EntityHandle = std::uint64_t;
+
+inline std::string entrance_name(const std::string& id) {
+    return "Walk-in " + id.substr(6);
+}
 using MarkerHandle = std::uint64_t;
 using Money = std::int64_t;
 using Seconds = std::int64_t;
@@ -124,6 +128,7 @@ struct PropertyState {
     std::uint32_t unpaid_cycles{};
     int control{};
     bool patrolled{};
+    bool shift_done{};
 };
 
 struct Patrol {
@@ -158,10 +163,12 @@ struct Settings {
     Money recovery_cost{250};
     int max_catchup_days{2};
     bool sale_blips{true};
+    bool entrance_blips{true};
+    bool route_blips{true};
 };
 
 struct CompanyState {
-    static constexpr int schema_version = 6;
+    static constexpr int schema_version = 7;
     std::string name{config::name};
     Money treasury{};
     MemberId next_member_id{1};
