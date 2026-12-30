@@ -23,6 +23,16 @@ Repeat the checks below for each release.
 | Turf patrol | Disable sale pins, start a patrol with an auto recruit and verify the objective pin. Try Hold inside the checkpoint and resume with the escort nearby. Reload on the return leg and complete it. Check the payout, returning escort XP, restored pins and next-payday lockout. |
 | Clock and unload | Verify a day rollover, a backward time jump, and a capped multi-day jump. With a squad and a property guard active, press F11 to perform script-fiber cleanup and wait for `Ready to unload` before using the runner's unload or reload control. VISE refuses generic native dispatch from the worker-thread unload callback. |
 
+## Native guard regression
+
+Use an isolated story save outside a mission with a following bodyguard on foot and a Duke 1922 assigned. Keep a neutral pedestrian between the player and an ambient attacker.
+
+1. Enable **Crew → Protect me**. Check that the neutral pedestrian draws no response before combat.
+2. Verify the attacker is actually in combat with the player within 18 m. Record the guard's target, selected weapon and group. The guard should engage the attacker with the issued weapon and ignore the bystander.
+3. End the attack and move the attacker beyond 18 m. Check that the guard clears the target and rejoins the player's group.
+4. Repeat with **Protect me** off. Shell Co. should never assign a target to the escort. The game's own group AI can still respond.
+5. At a staffed property, repeat with an attacker targeting a coworker. Check the guard walks back to the post after leaving combat.
+
 ## Trace captures
 
 Run these in the ViceHook console if the active console exposes tracing. If the bundled VISE console lacks those commands, capture its logs and leave the affected adapter behavior gated. Do not install a second hook to get a console.

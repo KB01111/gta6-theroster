@@ -22,6 +22,8 @@ To give up a property, choose **Sell property** and review the offer. Confirming
 
 Under **Crew → [member] → Gear & vehicle**, assign a service pistol, copy your equipped weapon, issue armor or pick a personal escort car. Stop on a clear road with bodyguards following to assemble the convoy.
 
+With **Crew → Protect me** on, escorts on foot watch for attackers within 18 m. Native checks nearby pedestrians together so someone standing closer won't hide a threat. Turning it off disables Shell Co.'s orders. The game's own group AI may still fight back. Property guards defend their post independently and walk back after combat.
+
 ## Gang & turf
 
 Open **Gang & turf** on the overview to name your gang and start a patrol from an owned property. Follow the GPS to your property, visit the marked checkpoint, then return. You only need to own the starting site. Each stop needs you within 30 m and a following bodyguard within 45 m of you. Auto duty can temporarily supply an escort. Use the patrol screen to restore GPS, resume following or cancel. Progress saves at each stop.

@@ -568,7 +568,7 @@ bool ViceHookBackend::apply_role(EntityHandle id, const MemberRecord& member, co
     return true;
 }
 
-void ViceHookBackend::defend(PedEntry& guard, Position center, bool enabled) {
+void ViceHookBackend::defend(PedEntry& guard, Position center, bool enabled, ThreatScans& scans) {
     if (!valid_site(center)) return;
     auto hostile = [&](Ped target) {
         if (target == guard.ped || target == player_ped_ || !exists(target) || !ENTITY::IS_ENTITY_A_PED(target) ||
@@ -590,12 +590,36 @@ void ViceHookBackend::defend(PedEntry& guard, Position center, bool enabled) {
         TASK::CLEAR_PED_TASKS(guard.ped, FALSE, FALSE);
         guard.threat = {};
         if (guard.in_group) follow_player(guard);
+        else if (distance_squared(position(guard.ped), guard.post) > 4)
+            TASK::TASK_GO_TO_COORD_ANY_MEANS(guard.ped, vector(guard.post), 1.5f, Entity{}, FALSE, 0, 0.f);
         else TASK::TASK_STAND_STILL(guard.ped, -1);
     }
     if (!enabled) return;
-    // Sample one direction per reconciliation tick to bound work at staffed sites.
-    const auto target = nearest_ped(center, scan_offsets[guard.scan_direction++ % scan_offsets.size()]);
-    if (!hostile(target)) return;
+    Ped target{};
+#ifndef SHELLCO_VISE
+    // Share a nearest-first scan across escorts or coworkers during this tick.
+    // Allow for the spread of guard posts, then enforce each guard's own 18 m radius.
+    auto [scan, first] = scans.try_emplace(guard.guard ? guard.workplace : std::string{});
+    if (first) {
+        const auto origin = vector(center);
+        std::array<Ped, 48> nearby{};
+        const int count = worldGetNear(VH_WORLD_PEDS, &origin, guard.guard ? 25.f : 18.f,
+                                       nearby.data(), static_cast<int>(nearby.size()));
+        scan->second.assign(nearby.begin(), nearby.begin() + std::clamp(count, 0, static_cast<int>(nearby.size())));
+    }
+    for (auto candidate : scan->second) {
+        if (!hostile(candidate)) continue;
+        target = candidate;
+        break;
+    }
+#else
+    (void)scans;
+#endif
+    if (!target.valid()) {
+        // VISE and pedestrians not exposed by the streamed handle list.
+        target = nearest_ped(center, scan_offsets[guard.scan_direction++ % scan_offsets.size()]);
+        if (!hostile(target)) return;
+    }
     // NPCs can holster an issued weapon while following. Draw it once on engagement.
     const auto weapon = guard.kit.weapon;
     if (weapon && !guard.pending_weapon && WEAPON::HAS_PED_GOT_WEAPON(guard.ped, weapon, 0, FALSE))
@@ -733,6 +757,7 @@ void ViceHookBackend::board_vehicle() {
 void ViceHookBackend::maintain_roles(bool protect_player) {
     if (!script_thread() || !exists(player_ped_) || peds_.empty() || (phone_ && phone_->mission_active())) return;
     bool following = false;
+    ThreatScans scans;
     const auto center = position(player_ped_);
     const auto lead = PED::GET_VEHICLE_PED_IS_USING(player_ped_, FALSE);
     bool can_stream = !phone_ || !phone_->panel_open();
@@ -745,7 +770,7 @@ void ViceHookBackend::maintain_roles(bool protect_player) {
         }
         if (!entry.guard && !entry.in_group && !entry.car.valid()) continue;
         if (entry.guard) {
-            defend(entry, entry.post, true);
+            defend(entry, entry.post, true, scans);
             continue;
         }
         const bool had_car = entry.car.valid();
@@ -759,7 +784,7 @@ void ViceHookBackend::maintain_roles(bool protect_player) {
             if (!group.valid() || PED::GET_PED_GROUP_INDEX(entry.ped) != group) follow_player(entry);
         }
         const bool on_foot = !exists(PED::GET_VEHICLE_PED_IS_USING(entry.ped, FALSE));
-        defend(entry, center, protect_player && on_foot);
+        defend(entry, center, protect_player && on_foot, scans);
     }
     if (following) board_vehicle();
 #ifndef SHELLCO_VISE

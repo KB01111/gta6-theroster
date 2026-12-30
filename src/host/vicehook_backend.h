@@ -104,7 +104,8 @@ private:
     bool convoy(PedEntry&, Vehicle lead, bool allow_spawn);
     void release_car(PedEntry&);
     void leave_escort(PedEntry&);
-    void defend(PedEntry&, Position center, bool enabled);
+    using ThreatScans = std::map<std::string, std::vector<Ped>>;
+    void defend(PedEntry&, Position center, bool enabled, ThreatScans&);
     void board_vehicle();
     bool sync_marker(MapEntry&, const Marker&);
 
