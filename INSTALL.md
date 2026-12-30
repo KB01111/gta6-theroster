@@ -64,7 +64,7 @@ Choose **Post at HQ** on a bodyguard to switch them to guard duty. From the HQ p
 
 Open **Crew → [member] → Gear & vehicle** from the phone or F6. Use the D-pad and A to choose gear. B returns to that member. Assignments are free and saved per person. Members on the bench or away from your location receive their gear when they next appear.
 
-Version 0.6.0 upgrades older company saves to schema 5 on the next save. Keep your previous company data with your backup if you plan to downgrade.
+The gang and turf build upgrades older saves to schema 6 on the next save. Back up your company data before upgrading. Version 0.6.0 reads through schema 5 and cannot load a schema 6 save.
 
 - **Duke 1922** assigns a service pistol. **Copy my weapon** uses your equipped weapon type. Draw it before opening F6. Close the panel to let the game load it. **Original weapon** restores the recruitment selection.
 - **Armor vest** adds 100 to maximum health on deployment. It does not refill continuously.

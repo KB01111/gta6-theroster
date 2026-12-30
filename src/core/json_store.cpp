@@ -25,10 +25,11 @@ NLOHMANN_JSON_SERIALIZE_ENUM(Category, {{Category::hideout, "hideout"}, {Categor
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Position, x, y, z, heading)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(CrewKit, weapon, car, vest)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(MemberRecord, id, name, model, appearance, outfit, role, assigned_property_id,
-    rank, xp, loyalty, wage_per_day, weapon_loadout, max_hp, armor, status, recovery_end_time, recruited_at_game_time, origin_note, kit)
+    rank, xp, loyalty, wage_per_day, weapon_loadout, max_hp, armor, status, recovery_end_time, recruited_at_game_time, origin_note, kit, auto_duty)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(PropertyDef, id, name, category, coords, coords_verified, purchase_price,
     base_daily_income, base_upkeep, max_level, guard_slots_base, guard_slots_per_level, allows_manager, available_rackets, blip_style)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(PropertyState, owned, level, active_racket, manager_member_id, assigned_guard_ids, unpaid_cycles)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(PropertyState, owned, level, active_racket, manager_member_id, assigned_guard_ids, unpaid_cycles, control, patrolled)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Patrol, home, checkpoint, leg)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Transaction, time, amount, balance, description)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(ActivityEvent, time, message)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Settings, max_active_squad, permadeath, squad_blips, squad_follow, protect_player,
@@ -145,6 +146,7 @@ CompanyState decode_company(Json j) {
     for (auto entry : array(j, "members", roster_limit)) {
         if (version < 4) entry["outfit"] = Json::array();
         if (version < 5) entry["kit"] = CrewKit{};
+        if (!entry.contains("auto_duty")) entry["auto_duty"] = false;
         const auto& kit = entry.at("kit");
         if (!kit.at("car").is_number_unsigned() || !kit.at("weapon").is_number_unsigned() ||
             kit.at("weapon") > UINT32_MAX || !kit.at("vest").is_boolean()) invalid("crew equipment");
@@ -163,13 +165,34 @@ CompanyState decode_company(Json j) {
             m.weapon_loadout.size() > 16 || !valid_text(m.origin_note, 128) ||
             !state.members.emplace(m.id, std::move(m)).second) invalid("member record");
     }
-    for (const auto& entry : array(j, "properties", catalog_limit)) {
+    for (auto entry : array(j, "properties", catalog_limit)) {
+        if (version < 6) {
+            entry["control"] = 0;
+            entry["patrolled"] = false;
+        }
         const auto id = entry.at("id").get<std::string>();
         auto p = entry.get<PropertyState>();
         validate_types(entry, p);
+        if (p.control < 0 || p.control > 3 || (!p.owned && (p.control || p.patrolled))) invalid("turf");
         if (!valid_id(id) || (p.owned ? p.level < 1 || p.level > 10 : p.level != 0) ||
             p.assigned_guard_ids.size() > roster_limit || (!p.active_racket.empty() && !valid_id(p.active_racket)) ||
             !state.properties.emplace(id, std::move(p)).second) invalid("property state");
+    }
+    if (version >= 6) {
+        const auto& respect = j.at("respect");
+        if (!respect.is_number_integer() || respect < 0 || respect > 9999) invalid("respect");
+        state.respect = respect.get<int>();
+        auto& run = state.patrol;
+        j.at("patrol").get_to(run);
+        validate_types(j.at("patrol"), run);
+        if (run.home.empty()) {
+            if (!run.checkpoint.empty() || run.leg) invalid("idle patrol");
+        } else {
+            const auto home = state.properties.find(run.home);
+            if (home == state.properties.end() || !home->second.owned || home->second.patrolled ||
+                !valid_id(run.checkpoint) || run.home == run.checkpoint || run.leg < 0 || run.leg > 2)
+                invalid("patrol route");
+        }
     }
     j.at("headquarters").get_to(state.headquarters);
     if (!state.headquarters.empty()) {
@@ -219,7 +242,7 @@ Json encode(const CompanyState& state) {
         properties.push_back(std::move(entry));
     }
     return {{"schema_version", CompanyState::schema_version}, {"name", state.name}, {"treasury", state.treasury},
-        {"next_member_id", state.next_member_id}, {"members", members}, {"properties", properties},
+        {"respect", state.respect}, {"patrol", state.patrol}, {"next_member_id", state.next_member_id}, {"members", members}, {"properties", properties},
         {"sites", state.sites}, {"headquarters", state.headquarters}, {"transactions", state.transactions},
         {"activity", state.activity}, {"settings", state.settings}, {"clock_source", state.clock_source}, {"last_payday", state.last_payday}};
 }

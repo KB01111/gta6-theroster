@@ -70,7 +70,7 @@ void PhoneMenu::command(std::string label, Command cmd, std::string detail) {
 }
 
 void PhoneMenu::start_edit(Command cmd, std::string prompt, std::string initial) {
-    const bool words = cmd.action == Action::rename || cmd.action == Action::dismiss || cmd.action == Action::prepare_unload;
+    const bool words = cmd.action == Action::name_gang || cmd.action == Action::rename || cmd.action == Action::dismiss || cmd.action == Action::prepare_unload;
     alphabet_ = words ? "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz-0123456789" : "0123456789";
     picker_index_ = 0;
     edit_ = std::move(cmd);
@@ -91,6 +91,7 @@ bool PhoneMenu::can_route() const {
 
 std::string PhoneMenu::context() const {
     const auto& state = snapshot_->state;
+    if (page_ == Page::gang) return state.name;
     if (page_ == Page::staff) return pending_role_ == Role::guard ? "Choose a guard" : "Choose a manager";
     if (page_ == Page::assign_property) return "Choose a posting";
     if (page_ == Page::ledger) return "Transactions";
@@ -112,6 +113,50 @@ void PhoneMenu::overview(const Snapshot& snapshot) {
         view_ = View::properties;
         show(Page::property, 0, id);
     };
+    if (page_ == Page::gang) {
+        add("Name your gang", state.name, [this] { start_edit(action(Action::name_gang), "Gang name"); });
+        const auto reward = patrol_reward(state.respect);
+        add("Respect " + std::to_string(state.respect), dollars(reward) + " per patrol / " +
+            (state.respect >= 15 ? "Top rate" : "+" + dollars(100) + " in " + std::to_string(3 - state.respect % 3) + " runs"));
+        add("Recruiting bonus", "+" + std::to_string(10 * respect_tier(state.respect)) + " starting XP / +10 per 3 respect");
+        const auto& run = state.patrol;
+        if (!run.home.empty()) {
+            auto route = action(Action::waypoint);
+            route.property = run.destination();
+            const auto goal = snapshot.catalog.find(route.property);
+            if (goal != snapshot.catalog.end()) {
+                constexpr std::array steps{"Meet at ", "Patrol to ", "Return to "};
+                command(steps.at(run.leg) + goal->second.name, route, "Set GPS / Get within 30 m");
+                rows_.back().destination = route.property;
+            }
+            if (!state.settings.squad_follow) command("Resume escort", action(Action::toggle_follow), "Patrol paused while holding");
+            else add("Bring a bodyguard", "Keep an escort within 45 m");
+            command("Cancel patrol", action(Action::cancel_patrol), "End without rewards");
+            return;
+        }
+        bool owned = false;
+        for (const auto& [id, site] : state.properties) {
+            const auto found = snapshot.catalog.find(id);
+            if (!site.owned || found == snapshot.catalog.end() || !found->second.coords_verified) continue;
+            owned = true;
+            const auto& def = found->second;
+            const auto* stop = patrol_checkpoint(snapshot.catalog, def, state.respect);
+            auto label = def.name + " / Turf " + std::to_string(site.control) + "/3";
+            if (site.patrolled) add(label, "Complete / Resets on payday");
+            else if (!stop) add(label, "Need a second site 100 m away");
+            else {
+                auto start = action(Action::start_patrol);
+                start.property = id;
+                command(label, start, "Start / Via " + stop->name + " and back");
+            }
+            rows_.back().destination = id;
+        }
+        if (!owned) add("Buy your first property", "Patrol routes start at owned sites");
+        add("Patrol with a bodyguard", "Resumes follow / Auto crew can escort");
+        add("Hold your turf", "+5% per level / Post a paid guard");
+        add("Crew rewards", "Returning escorts gain 25 XP and 5 loyalty");
+        return;
+    }
     if (page_ == Page::bases) {
         for (const auto& [id, def] : snapshot.catalog) {
             const auto property = state.properties.find(id);
@@ -160,6 +205,8 @@ void PhoneMenu::overview(const Snapshot& snapshot) {
     add("Withdraw", snapshot.wallet ? "Available " + dollars(std::min(state.treasury, room)) + " / Wallet " + dollars(*snapshot.wallet)
                                     : "Treasury " + dollars(state.treasury),
         [this] { start_edit(action(Action::withdraw), "Withdraw amount"); });
+    add("Gang & turf", state.name + (state.patrol.home.empty() ? " / Respect " + std::to_string(state.respect) : " / Patrol active"),
+        [this] { show(Page::gang); });
     for (auto it = state.activity.rbegin(); it != state.activity.rend() && it - state.activity.rbegin() < 5; ++it) add(it->message);
 }
 
@@ -238,6 +285,10 @@ void PhoneMenu::crew(const Snapshot& snapshot) {
                 post.property = state.headquarters;
                 command("Post at HQ", post, "Switch to base guard duty");
             }
+            auto duty = action(Action::toggle_auto);
+            duty.member = member_;
+            command(member.auto_duty ? "Lock current duty" : "Enable auto duty", duty,
+                    member.auto_duty ? "Stop automatic transfers" : "Manage, guard, then escort");
             add("Set daily wage", dollars(member.wage_per_day), [this, id = member_] {
                 auto cmd = action(Action::wage);
                 cmd.member = id;
@@ -267,18 +318,33 @@ void PhoneMenu::crew(const Snapshot& snapshot) {
     }
     const auto count = squad_size(state);
     const auto capacity = std::to_string(count) + " / " + std::to_string(state.settings.max_active_squad);
-    command("Hire bodyguard", action(Action::recruit_bodyguard), "Recruit nearby and follow");
+    command("Hire bodyguard", action(Action::recruit_bodyguard), "Follow you / $100 a day");
     command(state.settings.squad_follow ? "Hold position" : "Follow me", action(Action::toggle_follow), "Bodyguards " + capacity);
     auto protection = action(Action::settings);
     protection.settings = state.settings;
     protection.settings.protect_player = !state.settings.protect_player;
     command("Protect me", protection, yes(state.settings.protect_player));
     command("Recruit nearby", action(Action::recruit), count < state.settings.max_active_squad ? "Join bodyguards" : "Join bench");
+    if (state.members.size() < roster_limit) {
+        // Preview the same assignment and payroll rules without adopting a world entity.
+        auto preview = state;
+        auto& hire = preview.members[preview.next_member_id];
+        hire.id = preview.next_member_id;
+        hire.auto_duty = true;
+        dispatch_crew(preview, snapshot.catalog, 0);
+        const auto delta = project_day(preview, snapshot.catalog).net() - snapshot.daily.net();
+        std::string duty = role_names.at(static_cast<std::size_t>(hire.role));
+        if (!hire.assigned_property_id.empty()) duty += " / " + snapshot.catalog.at(hire.assigned_property_id).name;
+        command("Hire for auto duty", action(Action::recruit_auto), duty + " / " +
+                (delta > 0 ? "+" : "") + dollars(delta) + " net/day");
+    } else {
+        add("Roster full", "Dismiss a member before hiring");
+    }
     for (const auto& [id, member] : state.members) {
         const auto status = status_names.at(static_cast<std::size_t>(member.status));
         const auto role = role_names.at(static_cast<std::size_t>(member.role));
         const auto post = snapshot.catalog.find(member.assigned_property_id);
-        std::string detail = std::string(status) + " / " + role;
+        std::string detail = std::string(status) + (member.auto_duty ? " / Auto " : " / ") + role;
         if (post != snapshot.catalog.end()) detail += " / " + post->second.name;
         add(member.name, detail, [this, id] { show(Page::member, id); }, member.loyalty);
         rows_.back().value = std::to_string(member.loyalty) + "%";
@@ -300,7 +366,7 @@ void PhoneMenu::properties(const Snapshot& snapshot) {
         auto hire = action(Action::recruit);
         hire.role = pending_role_;
         hire.property = property_;
-        command(pending_role_ == Role::guard ? "Recruit a guard" : "Recruit a manager", hire, "Hire nearby and assign here");
+        command(pending_role_ == Role::guard ? "Recruit a guard" : "Recruit a manager", hire, "Hire nearby / $100 a day");
         return;
     }
     if (page_ == Page::property) {
@@ -346,6 +412,9 @@ void PhoneMenu::properties(const Snapshot& snapshot) {
             else command("Make headquarters", property_command(Action::set_headquarters), "Move the HQ marker here");
             add("Level " + std::to_string(p.level) + " / " + std::to_string(def.max_level),
                 "Guards " + std::to_string(p.assigned_guard_ids.size()) + " / " + std::to_string(guard_slots(def, p.level)));
+            if (p.control) add("Turf " + std::to_string(p.control) + "/3",
+                "+" + std::to_string(5 * p.control) + "% / " + (defended(state, p) ? "Guarded" :
+                p.patrolled ? "Patrolled today" : "Losing ground next payday"));
             if (p.level < def.max_level) {
                 const auto cost = upgrade_cost(def, p.level);
                 const auto need = cost - state.treasury;
@@ -357,11 +426,11 @@ void PhoneMenu::properties(const Snapshot& snapshot) {
                     command("Deposit " + dollars(need), deposit, "Fund upgrade / then select Upgrade");
                 }
             }
-            if (def.allows_manager && !p.manager_member_id) add("Assign manager", "+15% income while active", [this, id = property_] {
+            if (def.allows_manager && !p.manager_member_id) add("Assign manager", "+15% income, up to 25% by rank", [this, id = property_] {
                 pending_role_ = Role::manager;
                 show(Page::staff, 0, id);
             });
-            if (std::ssize(p.assigned_guard_ids) < guard_slots(def, p.level)) add("Assign guard", "Post a recruit at the entrance", [this, id = property_] {
+            if (std::ssize(p.assigned_guard_ids) < guard_slots(def, p.level)) add("Assign guard", "Secure rackets for up to +10% income", [this, id = property_] {
                 pending_role_ = Role::guard;
                 show(Page::staff, 0, id);
             });

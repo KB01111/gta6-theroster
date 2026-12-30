@@ -27,6 +27,43 @@ void charge(CompanyState& state, Money cost, Seconds now, std::string descriptio
 
 }
 
+const PropertyDef* patrol_checkpoint(const Catalog& catalog, const PropertyDef& home, int respect) {
+    std::vector<const PropertyDef*> choices;
+    for (const auto& [id, site] : catalog) {
+        if (id != home.id && site.coords_verified && valid_site(site.coords) &&
+            distance_squared(home.coords, site.coords) >= 100 * 100) choices.push_back(&site);
+    }
+    if (choices.empty()) return nullptr;
+    std::ranges::stable_sort(choices, {}, [&](const PropertyDef* site) {
+        return distance_squared(home.coords, site->coords);
+    });
+    return choices[static_cast<std::size_t>(respect) % choices.size()];
+}
+
+int respect_tier(int respect) {
+    return std::min(5, respect / 3);
+}
+
+Money patrol_reward(int respect) {
+    return 300 + 100 * respect_tier(respect);
+}
+
+bool defended(const CompanyState& state, const PropertyState& site) {
+    return std::ranges::any_of(site.assigned_guard_ids, [&](MemberId id) {
+        const auto guard = state.members.find(id);
+        return guard != state.members.end() && guard->second.status == Status::active && guard->second.role == Role::guard;
+    });
+}
+
+void earn_xp(CompanyState& state, MemberRecord& member, std::uint64_t amount, Seconds now) {
+    if (member.xp <= std::numeric_limits<std::uint64_t>::max() - amount) member.xp += amount;
+    const auto rank = 1 + static_cast<int>(std::min<std::uint64_t>(99, member.xp / 100));
+    if (rank > member.rank) {
+        member.rank = rank;
+        add_activity(state, now, member.name + " promoted to rank " + std::to_string(rank));
+    }
+}
+
 bool valid_settings(const Settings& s) {
     return s.max_active_squad >= 1 && s.max_active_squad <= 8 &&
            s.spawn_radius >= 25 && s.spawn_radius <= 350 &&
@@ -83,8 +120,20 @@ DailyProjection property_projection(const CompanyState& state, const PropertyDef
     const auto selected = preview_racket.value_or(property.active_racket);
     const int racket = std::ranges::find(def.available_rackets, selected) == def.available_rackets.end()
         ? 0 : racket_bonus(selected);
-    const int manager = active_manager(state, def, property) ? 15 : 0;
-    result.income = def.base_daily_income * (100 + 50 * level) * (100 + racket) * (100 + manager) / 1'000'000;
+    int staff = 5 * property.control;
+    if (active_manager(state, def, property))
+        staff += 15 + std::min(10, state.members.at(property.manager_member_id).rank - 1);
+    if (racket) {
+        int security = 0;
+        for (auto id : property.assigned_guard_ids) {
+            const auto guard = state.members.find(id);
+            if (guard != state.members.end() && guard->second.status == Status::active &&
+                guard->second.role == Role::guard && guard->second.assigned_property_id == def.id)
+                security += 5 + (guard->second.rank - 1);
+        }
+        staff += std::min(10, security);
+    }
+    result.income = def.base_daily_income * (100 + 50 * level) * (100 + racket) * (100 + staff) / 1'000'000;
     result.upkeep = def.base_upkeep * (100 + 25 * level) / 100;
     return result;
 }
@@ -124,6 +173,13 @@ Payday tick_economy(CompanyState& state, const Catalog& catalog, ClockSource sou
         record_balance(state, event_time, state.treasury - previous, missed ? "Missed payroll" : "Payday");
         for (auto& [id, property] : state.properties) {
             if (!property.owned) continue;
+            if (property.control && (missed || (!property.patrolled && !defended(state, property)))) {
+                --property.control;
+                const auto site = catalog.find(id);
+                add_activity(state, event_time, "Lost ground at " + (site == catalog.end() ? id : site->second.name) +
+                             (missed ? " / Unpaid crew" : " / No guard"));
+            }
+            property.patrolled = false;
             if (!missed) property.unpaid_cycles = 0;
             else if (property.unpaid_cycles != std::numeric_limits<std::uint32_t>::max()) ++property.unpaid_cycles;
         }
@@ -132,9 +188,7 @@ Payday tick_economy(CompanyState& state, const Catalog& catalog, ClockSource sou
             if (member.status != Status::active) continue;
             member.loyalty = std::clamp(member.loyalty + (missed ? -3 : 1), 0, 100);
             if (missed || member.role == Role::bench) continue;
-            if (member.xp <= std::numeric_limits<std::uint64_t>::max() - 10) member.xp += 10;
-            const auto earned_rank = 1 + static_cast<int>(std::min<std::uint64_t>(99, member.xp / 100));
-            member.rank = std::max(member.rank, earned_rank);
+            earn_xp(state, member, 10, event_time);
         }
     }
     add_activity(state, event_time, result.missed ? "Payroll shortfall. Crew loyalty fell" :

@@ -28,6 +28,7 @@ public:
     std::shared_ptr<const Snapshot> snapshot() const { return snapshot_.load(); }
 
 private:
+    void advance_patrol(const Player&, Seconds);
     void publish();
     bool save() noexcept;
     bool refresh_wallet(EntityHandle player, Seconds now);
@@ -46,6 +47,7 @@ private:
     std::atomic<std::shared_ptr<const Snapshot>> snapshot_;
     std::string result_;
     bool dirty_{};
+    bool dispatched_{};
     bool warned_clock_{};
     std::optional<Money> wallet_;
     std::optional<Money> expected_wallet_;

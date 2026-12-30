@@ -95,6 +95,7 @@ struct MemberRecord {
     Seconds recruited_at_game_time{};
     std::string origin_note;
     CrewKit kit;
+    bool auto_duty{};
 };
 
 struct PropertyDef {
@@ -121,6 +122,16 @@ struct PropertyState {
     MemberId manager_member_id{};
     std::vector<MemberId> assigned_guard_ids;
     std::uint32_t unpaid_cycles{};
+    int control{};
+    bool patrolled{};
+};
+
+struct Patrol {
+    std::string home;
+    std::string checkpoint;
+    int leg{}; // 0 muster, 1 checkpoint, 2 return
+
+    const std::string& destination() const { return leg == 1 ? checkpoint : home; }
 };
 
 struct Transaction {
@@ -150,7 +161,7 @@ struct Settings {
 };
 
 struct CompanyState {
-    static constexpr int schema_version = 5;
+    static constexpr int schema_version = 6;
     std::string name{config::name};
     Money treasury{};
     MemberId next_member_id{1};
@@ -163,6 +174,8 @@ struct CompanyState {
     Settings settings;
     ClockSource clock_source{ClockSource::none};
     Seconds last_payday{};
+    int respect{};
+    Patrol patrol;
 };
 
 using Catalog = std::map<std::string, PropertyDef>;

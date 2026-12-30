@@ -45,6 +45,10 @@ struct MockGameBackend final : IGameBackend {
         const auto it = entities.find(id);
         return it == entities.end() ? EntityState::missing : it->second;
     }
+    bool nearby{true};
+    bool near_player(EntityHandle id, const Player&, float) override {
+        return nearby && entity_state(id) == EntityState::alive;
+    }
     bool adopt(EntityHandle id) override { return entity_state(id) == EntityState::alive; }
     EntityHandle spawn(const MemberRecord&, Position coords) override {
         CHECK(valid_position(coords));

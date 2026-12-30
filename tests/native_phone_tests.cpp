@@ -170,6 +170,8 @@ int main() try {
     company.tick(101);
     frame();
     for (int i = 0; i < 4; ++i) frame(VK_GAMEPAD_DPAD_DOWN);
+    CHECK(shows("Hire for auto duty"));
+    frame(VK_GAMEPAD_DPAD_DOWN);
     CHECK(shows("Riley 1"));
     frame(VK_GAMEPAD_A);
     for (int i = 0; i < 3; ++i) frame(VK_GAMEPAD_DPAD_DOWN);

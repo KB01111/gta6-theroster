@@ -25,6 +25,7 @@ public:
 
     std::optional<Player> player() override;
     std::optional<PedCandidate> recruit_target(const Player&, std::span<const EntityHandle>) override;
+    bool near_player(EntityHandle, const Player&, float radius) override;
     EntityState entity_state(EntityHandle) override;
     bool adopt(EntityHandle) override;
     EntityHandle spawn(const MemberRecord&, Position) override;
@@ -57,6 +58,7 @@ private:
         bool in_group{};
         Hash original_group{};
         bool guard{};
+        std::string workplace;
         Position post{};
         Ped threat{};
         std::size_t scan_direction{};

@@ -139,6 +139,34 @@ std::string Company::mutate(CompanyState& next, const Command& command, const Pl
     const auto found = catalog_.find(command.property);
     const auto* def = found != catalog_.end() ? &found->second : nullptr;
     switch (command.action) {
+    case Action::name_gang:
+        if (!valid_member_name(command.text)) throw std::runtime_error("Enter a gang name");
+        next.name = command.text;
+        add_activity(next, now, "Gang renamed to " + next.name);
+        return "Gang name saved";
+    case Action::start_patrol: {
+        const auto site = next.properties.find(command.property);
+        if (!next.patrol.home.empty()) throw std::runtime_error("Finish the current patrol first");
+        if (!def || !def->coords_verified || site == next.properties.end() || !site->second.owned)
+            throw std::runtime_error("Choose an owned site");
+        if (site->second.patrolled) throw std::runtime_error("Patrol again after payday");
+        const auto* stop = patrol_checkpoint(catalog_, *def, next.respect);
+        if (!stop) throw std::runtime_error("Place another site at least 100 m away");
+        next.patrol = {def->id, stop->id, 0};
+        dispatch_crew(next, catalog_, now);
+        if (std::ranges::none_of(next.members, [](const auto& pair) {
+                return pair.second.role == Role::squad && pair.second.status == Status::active;
+            })) throw std::runtime_error("Hire a bodyguard or free an auto recruit");
+        next.settings.squad_follow = true;
+        auto message = "Meet your crew at " + def->name;
+        add_activity(next, now, message);
+        return message;
+    }
+    case Action::cancel_patrol:
+        if (next.patrol.home.empty()) throw std::runtime_error("No active patrol");
+        next.patrol = {};
+        add_activity(next, now, "Patrol cancelled");
+        return "Patrol cancelled";
     case Action::toggle_follow:
         next.settings.squad_follow = !next.settings.squad_follow;
         return next.settings.squad_follow ? "Bodyguards following" : "Bodyguards holding position";
@@ -197,6 +225,15 @@ std::string Company::mutate(CompanyState& next, const Command& command, const Pl
     case Action::racket:
         if (def && select_racket(next, *def, command.text, now)) return "Racket updated";
         break;
+    case Action::toggle_auto: {
+        if (!next.members.contains(command.member)) throw std::runtime_error("Crew member unavailable");
+        auto& member = next.members.at(command.member);
+        if (member.status == Status::dead) throw std::runtime_error("Crew member unavailable");
+        member.auto_duty = !member.auto_duty;
+        auto message = member.name + (member.auto_duty ? " on auto duty" : " keeping current orders");
+        add_activity(next, now, message);
+        return message;
+    }
     case Action::assign:
         if (assign_member(next, catalog_, command.member, command.role, command.property)) return "Crew assignment updated";
         break;
@@ -292,6 +329,7 @@ std::string Company::mutate(CompanyState& next, const Command& command, const Pl
 
 void Company::execute(const Command& command, const Player& player, Seconds now, Seconds game_time) {
     switch (command.action) {
+    case Action::recruit_auto:
     case Action::recruit_bodyguard:
     case Action::recruit: {
         auto next = state_;
@@ -308,13 +346,19 @@ void Company::execute(const Command& command, const Player& player, Seconds now,
         const bool post = command.role == Role::guard || command.role == Role::manager;
         if (post && !assign_member(next, catalog_, id, command.role, command.property))
             throw std::runtime_error("No open position at this property");
-        const auto message = "Recruited " + member->name + (post ? " at " + catalog_.at(command.property).name :
+        if (command.action == Action::recruit_auto) {
+            member->auto_duty = true;
+            dispatch_crew(next, catalog_, now);
+        }
+        const bool at_site = !member->assigned_property_id.empty();
+        const auto message = "Recruited " + member->name + (at_site ?
+            (member->role == Role::manager ? " to manage " : " to guard ") + catalog_.at(member->assigned_property_id).name :
             (member->role == Role::squad ? " as bodyguard" : " to bench"));
         add_activity(next, now, message);
         // A newly hired employee is standing near the player, not at their post.
         // Stream them at the actual entrance after the assignment is committed.
         auto initial = *member;
-        if (post) {
+        if (at_site) {
             initial.role = Role::bench;
             initial.assigned_property_id.clear();
         }
@@ -355,6 +399,15 @@ void Company::execute(const Command& command, const Player& player, Seconds now,
         auto result = mutate(next, command, player, now);
         if (command.action == Action::toggle_follow || command.action == Action::assign || command.action == Action::rename ||
             command.action == Action::dismiss || command.action == Action::settings) add_activity(next, now, result);
+        if (command.action == Action::buy_base_here) {
+            auto placed = catalog_;
+            auto& base = placed.at(command.property);
+            base.coords = next.sites.at(command.property);
+            base.coords_verified = true;
+            dispatch_crew(next, placed, now);
+        } else {
+            dispatch_crew(next, catalog_, now);
+        }
         save_company(save_path_, next);
         if (command.action == Action::place || command.action == Action::buy_base_here) {
             auto& site = catalog_.at(command.property);
@@ -364,9 +417,59 @@ void Company::execute(const Command& command, const Player& player, Seconds now,
         state_ = std::move(next);
         dirty_ = false;
         result_ = std::move(result);
+        if (command.action == Action::start_patrol) game_.waypoint(catalog_.at(command.property).coords);
         return;
     }
     }
+}
+
+void Company::advance_patrol(const Player& player, Seconds now) {
+    auto& run = state_.patrol;
+    if (run.home.empty()) return;
+    const auto home = catalog_.find(run.home);
+    const auto stop = catalog_.find(run.checkpoint);
+    if (home == catalog_.end() || stop == catalog_.end() || !home->second.coords_verified ||
+        !stop->second.coords_verified || distance_squared(home->second.coords, stop->second.coords) < 100 * 100) {
+        run = {};
+        result_ = "Patrol cancelled. Route unavailable";
+    } else {
+        const auto& goal = catalog_.at(run.destination());
+        if (!state_.settings.squad_follow || !valid_position(player.position) ||
+            distance_squared(goal.coords, player.position) > 30 * 30) return;
+        std::vector<MemberId> present;
+        for (const auto& [id, member] : state_.members) {
+            if (member.role == Role::squad && member.status == Status::active &&
+                game_.near_player(streamer_.handle(id), player, 45)) present.push_back(id);
+        }
+        if (present.empty()) return;
+        if (run.leg < 2) {
+            ++run.leg;
+            const auto& next = catalog_.at(run.destination());
+            result_ = (run.leg == 1 ? "Patrol to " : "Return to ") + next.name;
+            game_.waypoint(next.coords);
+        } else {
+            auto& site = state_.properties.at(run.home);
+            site.patrolled = true;
+            site.control = std::min(3, site.control + 1);
+            const auto reward = std::min(balance_limit - state_.treasury, patrol_reward(state_.respect));
+            state_.treasury += reward;
+            state_.respect = std::min(9999, state_.respect + 1);
+            record_balance(state_, now, reward, "Patrol / " + home->second.name);
+            for (auto id : present) {
+                auto& escort = state_.members.at(id);
+                earn_xp(state_, escort, 25, now);
+                escort.loyalty = std::min(100, escort.loyalty + 5);
+            }
+            result_ = "Patrol complete / " + dollars(reward) + " / Respect " + std::to_string(state_.respect);
+            run = {};
+        }
+    }
+    dispatch_crew(state_, catalog_, now);
+    add_activity(state_, now, result_);
+    dirty_ = true;
+    save();
+    game_.notify(result_);
+    publish();
 }
 
 void Company::tick(Seconds now) {
@@ -393,13 +496,16 @@ void Company::tick(Seconds now) {
         game_.warn("Game clock unavailable; paydays use wall-clock time");
         warned_clock_ = true;
     }
+    const bool initial_dispatch = !dispatched_ && dispatch_crew(state_, catalog_, now);
+    dispatched_ = true;
     const auto previous_source = state_.clock_source;
     const auto previous_payday = state_.last_payday;
     const auto payday = tick_economy(state_, catalog_, clock ? ClockSource::game : ClockSource::wall, clock.value_or(now), now);
-    bool changed = previous_source != state_.clock_source || previous_payday != state_.last_payday;
+    bool changed = initial_dispatch || previous_source != state_.clock_source || previous_payday != state_.last_payday;
     if (payday.cycles) game_.notify(state_.activity.back().message);
     if (recover_members(state_, now)) {
         game_.notify(state_.activity.back().message);
+        dispatch_crew(state_, catalog_, now);
         changed = true;
     }
     dirty_ = dirty_ || changed;
@@ -410,9 +516,11 @@ void Company::tick(Seconds now) {
         changed = true;
     }
     if (streamer_.reconcile(state_, catalog_, *player, now, game_)) {
+        dispatch_crew(state_, catalog_, now);
         dirty_ = true;
         changed = true;
     }
+    advance_patrol(*player, now);
     game_.maintain_roles(state_.settings.protect_player);
     blips_.reconcile(desired_markers(state_, catalog_, streamer_), game_);
     if (refresh_wallet(player->handle, now)) changed = true;

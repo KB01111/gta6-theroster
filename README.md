@@ -8,6 +8,22 @@ Open **Choose a first property** and highlight a site. Press **X** on the contro
 
 Under **Crew → [member] → Gear & vehicle**, assign a service pistol, copy your equipped weapon, issue armor or pick a personal escort car. Stop on a clear road with bodyguards following to assemble the convoy.
 
+## Gang & turf
+
+Open **Gang & turf** on the overview to name your gang and start a patrol from an owned property. Follow the GPS to your property, visit the marked checkpoint, then return. You only need to own the starting site. Each stop needs you within 30 m and a following bodyguard within 45 m of you. Auto duty can temporarily supply an escort. Use the patrol screen to restore GPS, resume following or cancel. Progress saves at each stop.
+
+- Each site can pay once per payday. Earn $300 for the gang and 1 respect. Returning escorts earn 25 XP and 5 loyalty. Every 3 respect adds $100 per patrol and 10 starting XP for new hires, up to $800 and 50 XP.
+- Each completed run adds one turf level at that property, worth 5 percentage points of income per level up to 15. After the first payday, keep an active guard on site or patrol again to hold it. Missed payroll always costs one level.
+- Patrols rotate among verified sites at least 100 m from the start. The checkpoint appears even with sale pins hidden.
+
+## Auto duty and recruitment
+
+Target a street pedestrian or let the crew pick the nearest eligible person found within 18 m. People fighting you are ineligible. **Crew → Hire for auto duty** previews the likely job and estimated change in daily net, including the $100 wage. An armed recruit may trade places with another volunteer. **Hire bodyguard** and hiring directly from a property give fixed orders.
+
+Choose **Enable auto duty** on an existing member to let them switch jobs. Volunteers cover managers at income-producing sites first, then one guard per site, then bodyguard openings, then extra guard posts. Managers prioritize higher-income sites. Guards prioritize established turf, then income. Spare volunteers wait on the bench and still draw pay. Downed volunteers free their posts until they recover. **Lock current duty** or any manual assignment stops automatic transfers for that member. Existing saves start with fixed orders.
+
+Paid shifts earn 10 XP. Every 100 XP earns a rank up to rank 100. Active managers boost income by 15%, plus one percentage point per rank above the first, up to 25%. At a site running a racket, active guards add 5 points each plus one per extra rank, capped at 10 points combined. Check activity for promotions and job changes.
+
 [Install and smoke test](INSTALL.md) · [SDK integration map](docs/sdk-map.md) · [Native verification](docs/verify-natives.md)
 
 ## Build
