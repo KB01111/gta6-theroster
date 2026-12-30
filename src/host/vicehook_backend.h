@@ -82,7 +82,10 @@ private:
         std::chrono::steady_clock::time_point next_drive{};
         bool convoy_waiting{};
 #ifndef SHELLCO_VISE
-        std::vector<OutfitKey> pending_outfit;
+        std::vector<OutfitKey> original_outfit;
+        std::size_t next_piece{};
+        bool outfit_retry{};
+        std::chrono::steady_clock::time_point retry_after{};
         std::uint32_t saved_look{};
         MemberId outfit_owner{};
 #endif
@@ -104,7 +107,8 @@ private:
     bool convoy(PedEntry&, Vehicle lead, bool allow_spawn);
     void release_car(PedEntry&);
     void leave_escort(PedEntry&);
-    void defend(PedEntry&, Position center, bool enabled);
+    using ThreatScans = std::map<std::string, std::vector<Ped>>;
+    void defend(PedEntry&, Position center, bool enabled, ThreatScans&);
     void board_vehicle();
     bool sync_marker(MapEntry&, const Marker&);
 

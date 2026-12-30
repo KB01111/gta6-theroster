@@ -78,9 +78,11 @@ Enter a building on foot and stay inside for two seconds to remember the doorway
 
 On Suspect Native, hold **LT** within 5 m of a person until the interaction prompt appears. Use **D-pad Right** for recruitment or crew equipment. Release LT and choose with A. A new recruit goes directly to gear selection. If your target leaves, focus again. Story characters and combatants are excluded.
 
+When the game has no target, Shell Co. checks for one visible person on foot directly ahead within 2.5 m. Face them on foot and keep a clear line of sight. If two people overlap, use the game's targeting or step to one side.
+
 On Native, blue **Entry observed** markers also appear when a nearby pedestrian walks from outdoors into the same interior for two consecutive samples. The pin marks their last outdoor position. Turn off **Setup → Route suggestions** to hide unconfirmed routes from the list. NPC access does not guarantee player access or continuing availability during missions.
 
-Native keeps complete recruit outfits for repeat spawns during a session. On a fresh game launch the plugin restores individual saved pieces. The game may decline some items.
+Native remembers recruit outfits for repeat spawns during a session. After a restart, it restores up to 32 saved pieces while the panel is closed. It checks the worn items, retries missing pieces once, and only caches a restored outfit after finding every saved item. The game may still reject incompatible pieces.
 
 Versions 0.7.x and 0.8.x upgrade company saves to schema 7. Back up company data first. Restore the matching backup if you downgrade.
 

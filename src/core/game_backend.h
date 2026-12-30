@@ -21,6 +21,16 @@ struct FocusTarget {
     MemberId member{};
 };
 
+// Only offer a proximity interaction in a narrow cone directly in front of the player.
+inline bool in_conversation_range(Position from, float forward_x, float forward_y, Position to) {
+    if (!valid_position(from) || !valid_position(to)) return false;
+    const auto x = to.x - from.x, y = to.y - from.y;
+    const auto dot = x * forward_x + y * forward_y;
+    const auto length2 = forward_x * forward_x + forward_y * forward_y;
+    return distance_squared(from, to) <= 2.5 * 2.5 && std::abs(to.z - from.z) <= 1.f &&
+        dot > 0 && dot * dot >= 0.90f * length2 * (x * x + y * y);
+}
+
 struct PedestrianSample {
     std::pair<std::uint64_t, std::uint64_t> identity;
     Position position;

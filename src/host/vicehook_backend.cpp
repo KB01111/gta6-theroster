@@ -1,6 +1,7 @@
 #include "host/vicehook_backend.h"
 #include "host/phone_app.h"
 #include "host/verified_natives.h"
+#include "core/outfit.h"
 
 #include <algorithm>
 #include <array>
@@ -85,6 +86,24 @@ std::uint32_t colour_for(MarkerStyle style) {
     }
     return VH_MARKER_COLOUR_WHITE;
 }
+
+#ifndef SHELLCO_VISE
+// An empty result means the pass is still running. Otherwise return the number missing.
+std::optional<std::size_t> restore_piece(Ped ped, const std::vector<OutfitKey>& saved, std::size_t& next) {
+    // Random spawns can wear more than the company save's 32 stored keys.
+    std::array<VhWornPiece, 96> pieces{};
+    const auto count = pedWorn(ped, pieces.data(), static_cast<int>(pieces.size()));
+    std::array<std::uint32_t, 96> items{};
+    const auto end = pieces.begin() + std::clamp(count, 0, static_cast<int>(pieces.size()));
+    std::transform(pieces.begin(), end, items.begin(), [](auto piece) { return piece.item; });
+    while (next < saved.size() && std::ranges::find(items, outfit_item(saved[next])) != items.end()) ++next;
+    if (next == saved.size()) return missing_pieces(saved, items);
+
+    // Equip can yield. Check the actual worn list on a later tick before caching.
+    pedWornEquip(ped, saved[next++].data());
+    return std::nullopt;
+}
+#endif
 
 std::uint32_t joaat(std::string_view key) {
     std::uint32_t hash = 0;
@@ -261,9 +280,28 @@ EntityHandle ViceHookBackend::interaction_target() {
         (phone_ && phone_->mission_active())) return 0;
     verified::EntityBuffer target{};
     const auto index = PLAYER::GET_PLAYER_INDEX();
-    if (!PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY(index, target.address(), FALSE, FALSE) &&
-        !PLAYER::GET_PLAYER_TARGET_ENTITY(index, target.address())) return 0;
-    const auto ped = target.entity;
+    const bool targeted = PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY(index, target.address(), FALSE, FALSE) ||
+        PLAYER::GET_PLAYER_TARGET_ENTITY(index, target.address());
+    Entity ped = targeted ? target.entity : Entity{};
+#ifndef SHELLCO_VISE
+    if (!targeted && !exists(PED::GET_VEHICLE_PED_IS_USING(player_ped_, FALSE))) {
+        const auto origin = position(player_ped_);
+        const auto center = vector(origin);
+        const auto forward = ENTITY::GET_ENTITY_FORWARD_VECTOR(player_ped_);
+        std::array<Entity, 12> nearby{};
+        const auto count = worldGetNear(VH_WORLD_PEDS, &center, 2.5f, nearby.data(), static_cast<int>(nearby.size()));
+        if (count >= static_cast<int>(nearby.size())) return 0;
+        for (int i = 0; i < count; ++i) {
+            const auto other = nearby[i];
+            if (other == player_ped_ || !exists(other) ||
+                !in_conversation_range(origin, forward.x, forward.y, position(other)) ||
+                !PED::IS_PED_HUMAN(other) || dead(other) || exists(PED::GET_VEHICLE_PED_IS_USING(other, FALSE)) ||
+                !ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(player_ped_, other, TRUE, FALSE)) continue;
+            if (ped.valid()) return 0; // Wait for explicit focus in a crowd.
+            ped = other;
+        }
+    }
+#endif
     if (!exists(ped) || ped == player_ped_ || !ENTITY::IS_ENTITY_A_PED(ped) || !PED::IS_PED_HUMAN(ped) ||
         PED::IS_PED_A_PLAYER(ped) || dead(ped) || distance_squared(position(ped), position(player_ped_)) > 25) return 0;
     for (const auto& [id, entry] : peds_) if (entry.owned && entry.ped == ped) return id;
@@ -392,7 +430,7 @@ EntityHandle ViceHookBackend::spawn(const MemberRecord& member, Position coords)
         return 0;
     }
 #ifndef SHELLCO_VISE
-    entry->second.pending_outfit.assign(member.outfit.rbegin(), member.outfit.rend());
+    entry->second.original_outfit = member.outfit;
     entry->second.outfit_owner = member.id;
     if (const auto look = looks_.find(member.id); look != looks_.end())
         entry->second.saved_look = look->second;
@@ -549,7 +587,7 @@ bool ViceHookBackend::apply_role(EntityHandle id, const MemberRecord& member, co
     return true;
 }
 
-void ViceHookBackend::defend(PedEntry& guard, Position center, bool enabled) {
+void ViceHookBackend::defend(PedEntry& guard, Position center, bool enabled, ThreatScans& scans) {
     if (!valid_site(center)) return;
     auto hostile = [&](Ped target) {
         if (target == guard.ped || target == player_ped_ || !exists(target) || !ENTITY::IS_ENTITY_A_PED(target) ||
@@ -571,12 +609,40 @@ void ViceHookBackend::defend(PedEntry& guard, Position center, bool enabled) {
         TASK::CLEAR_PED_TASKS(guard.ped, FALSE, FALSE);
         guard.threat = {};
         if (guard.in_group) follow_player(guard);
+        else if (distance_squared(position(guard.ped), guard.post) > 4)
+            TASK::TASK_GO_TO_COORD_ANY_MEANS(guard.ped, vector(guard.post), 1.5f, Entity{}, FALSE, 0, 0.f);
         else TASK::TASK_STAND_STILL(guard.ped, -1);
     }
     if (!enabled) return;
-    // Sample one direction per reconciliation tick to bound work at staffed sites.
-    const auto target = nearest_ped(center, scan_offsets[guard.scan_direction++ % scan_offsets.size()]);
-    if (!hostile(target)) return;
+    Ped target{};
+#ifndef SHELLCO_VISE
+    // Share a nearest-first scan across escorts or coworkers during this tick.
+    // Allow for the spread of guard posts, then enforce each guard's own 18 m radius.
+    auto [scan, first] = scans.try_emplace(guard.guard ? guard.workplace : std::string{});
+    if (first) {
+        const auto origin = vector(center);
+        std::array<Ped, 48> nearby{};
+        const int count = worldGetNear(VH_WORLD_PEDS, &origin, guard.guard ? 25.f : 18.f,
+                                       nearby.data(), static_cast<int>(nearby.size()));
+        scan->second.assign(nearby.begin(), nearby.begin() + std::clamp(count, 0, static_cast<int>(nearby.size())));
+    }
+    for (auto candidate : scan->second) {
+        if (!hostile(candidate)) continue;
+        target = candidate;
+        break;
+    }
+#else
+    (void)scans;
+#endif
+    if (!target.valid()) {
+        // VISE and pedestrians not exposed by the streamed handle list.
+        target = nearest_ped(center, scan_offsets[guard.scan_direction++ % scan_offsets.size()]);
+        if (!hostile(target)) return;
+    }
+    // NPCs can holster an issued weapon while following. Draw it once on engagement.
+    const auto weapon = guard.kit.weapon;
+    if (weapon && !guard.pending_weapon && WEAPON::HAS_PED_GOT_WEAPON(guard.ped, weapon, 0, FALSE))
+        WEAPON::SET_CURRENT_PED_WEAPON(guard.ped, weapon, TRUE, 0, FALSE, FALSE, 0);
     TASK::TASK_COMBAT_PED(guard.ped, target, 0, 16, 0, 0);
     guard.threat = target;
 }
@@ -710,6 +776,7 @@ void ViceHookBackend::board_vehicle() {
 void ViceHookBackend::maintain_roles(bool protect_player) {
     if (!script_thread() || !exists(player_ped_) || peds_.empty() || (phone_ && phone_->mission_active())) return;
     bool following = false;
+    ThreatScans scans;
     const auto center = position(player_ped_);
     const auto lead = PED::GET_VEHICLE_PED_IS_USING(player_ped_, FALSE);
     bool can_stream = !phone_ || !phone_->panel_open();
@@ -722,7 +789,7 @@ void ViceHookBackend::maintain_roles(bool protect_player) {
         }
         if (!entry.guard && !entry.in_group && !entry.car.valid()) continue;
         if (entry.guard) {
-            defend(entry, entry.post, true);
+            defend(entry, entry.post, true, scans);
             continue;
         }
         const bool had_car = entry.car.valid();
@@ -736,7 +803,7 @@ void ViceHookBackend::maintain_roles(bool protect_player) {
             if (!group.valid() || PED::GET_PED_GROUP_INDEX(entry.ped) != group) follow_player(entry);
         }
         const bool on_foot = !exists(PED::GET_VEHICLE_PED_IS_USING(entry.ped, FALSE));
-        defend(entry, center, protect_player && on_foot);
+        defend(entry, center, protect_player && on_foot, scans);
     }
     if (following) board_vehicle();
 #ifndef SHELLCO_VISE
@@ -744,19 +811,35 @@ void ViceHookBackend::maintain_roles(bool protect_player) {
     // and holding the pad every frame, then resume outfits after it closes.
     if (!can_stream) return;
     for (auto& [id, entry] : peds_) {
-        if (!entry.owned || (!entry.saved_look && entry.pending_outfit.empty()) || entity_state(id) != EntityState::alive) continue;
+        if (!entry.owned || (!entry.saved_look && entry.original_outfit.empty()) || entity_state(id) != EntityState::alive) continue;
         if (entry.saved_look) {
             const auto look = entry.saved_look;
             entry.saved_look = 0;
-            if (outfitApply(entry.ped, look)) entry.pending_outfit.clear();
+            if (outfitApply(entry.ped, look)) entry.original_outfit.clear();
+            else {
+                looks_.erase(entry.outfit_owner);
+                outfitRelease(look);
+            }
             break;
         }
-        const auto key = entry.pending_outfit.back();
-        entry.pending_outfit.pop_back();
-        if (!pedWornEquip(entry.ped, key.data())) warn_once("A saved clothing item could not be restored");
-        if (entry.pending_outfit.empty() && !looks_.contains(entry.outfit_owner) && entity_state(id) == EntityState::alive) {
+        if (entry.outfit_retry && std::chrono::steady_clock::now() < entry.retry_after) continue;
+        const auto missing = restore_piece(entry.ped, entry.original_outfit, entry.next_piece);
+        if (!missing) break;
+        if (*missing && !entry.outfit_retry) {
+            entry.outfit_retry = true;
+            entry.retry_after = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            entry.next_piece = 0;
+            std::ranges::reverse(entry.original_outfit);
+            break;
+        }
+        if (*missing) {
+            warn_once("Crew member " + std::to_string(entry.outfit_owner) + " missing " +
+                std::to_string(*missing) + " of " + std::to_string(entry.original_outfit.size()) +
+                " saved outfit pieces after retry. Outfit not cached.");
+        } else if (!looks_.contains(entry.outfit_owner) && entity_state(id) == EntityState::alive) {
             if (const auto look = outfitSave(entry.ped)) looks_.emplace(entry.outfit_owner, look);
         }
+        entry.original_outfit.clear();
         break;
     }
 #endif
