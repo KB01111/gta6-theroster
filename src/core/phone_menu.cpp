@@ -439,7 +439,7 @@ void PhoneMenu::properties(const Snapshot& snapshot) {
             if (!id.starts_with("entry-") || snapshot.catalog.contains(id)) continue;
             auto route = action(Action::waypoint);
             route.property = id;
-            command(entrance_name(id), route, "Visited entrance / Set GPS");
+            command(entrance_name(id), route, "Entry observed / Set GPS");
             rows_.back().destination = id;
         }
         for (const auto& [id, point] : snapshot.nearby) {
@@ -613,7 +613,10 @@ void PhoneMenu::settings(const Snapshot& snapshot) {
     update("For sale pins", next, current.sale_blips ? "On / Fixed sites" : "Off / Hide fixed listings");
     next = current;
     next.entrance_blips = !current.entrance_blips;
-    update("Walk-in pins", next, current.entrance_blips ? "On / Nearby and visited" : "Off / Owned still shown");
+    update("Walk-in pins", next, current.entrance_blips ? "On / Observed entrances" : "Off / Owned still shown");
+    next = current;
+    next.route_blips = !current.route_blips;
+    update("Route suggestions", next, current.route_blips ? "On / Doors unconfirmed" : "Off / Observed only");
     add("Streaming radius", std::to_string(static_cast<int>(current.spawn_radius)) + " m spawn / " +
         std::to_string(static_cast<int>(current.despawn_radius)) + " m release", [this, current] {
             auto cmd = action(Action::settings);

@@ -78,6 +78,10 @@ Enter a building on foot and stay inside for two seconds to remember the doorway
 
 On Suspect Native, hold **LT** within 5 m of a person until the interaction prompt appears. Use **D-pad Right** for recruitment or crew equipment. Release LT and choose with A. A new recruit goes directly to gear selection. If your target leaves, focus again. Story characters and combatants are excluded.
 
+On Native, blue **Entry observed** markers also appear when a nearby pedestrian walks from outdoors into the same interior for two consecutive samples. The pin marks their last outdoor position. Turn off **Setup → Route suggestions** to hide unconfirmed green routes. NPC access does not guarantee player access or continuing availability during missions.
+
+Native keeps complete recruit outfits for repeat spawns during a session. On a fresh game launch the plugin restores individual saved pieces. The game may decline some items.
+
 Versions 0.7.x and 0.8.x upgrade company saves to schema 7. Back up company data first. Restore the matching backup if you downgrade.
 
 - **Duke 1922** assigns a service pistol. **Copy my weapon** uses your equipped weapon type. Draw it before opening F6. Close the panel to let the game load it. **Original weapon** restores the recruitment selection.

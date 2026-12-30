@@ -123,10 +123,41 @@ void ViceHookBackend::clear_path() {
     path_ = -1;
 }
 
+void ViceHookBackend::prune_looks(const CompanyState& state) {
+#ifndef SHELLCO_VISE
+    std::erase_if(looks_, [&](const auto& look) {
+        if (state.members.contains(look.first)) return false;
+        outfitRelease(look.second);
+        return true;
+    });
+#else
+    (void)state;
+#endif
+}
+
 std::map<std::string, Position> ViceHookBackend::nearby_interiors() const {
     std::map<std::string, Position> result;
     for (const auto& [room, pin] : routes_)
         result.emplace("route-" + std::to_string(pin.number), pin.point);
+    return result;
+}
+
+std::vector<PedestrianSample> ViceHookBackend::pedestrians() const {
+    std::vector<PedestrianSample> result;
+#ifndef SHELLCO_VISE
+    if (!street_ || !script_thread()) return result;
+    const auto origin = vector(*street_);
+    std::array<Entity, 24> nearby{};
+    const int count = worldGetNear(VH_WORLD_PEDS, &origin, 80.f, nearby.data(), static_cast<int>(nearby.size()));
+    for (int i = 0; i < std::min(count, static_cast<int>(nearby.size())); ++i) {
+        const auto ped = nearby[i];
+        if (ped == player_ped_ || !exists(ped) || dead(ped) || !PED::IS_PED_HUMAN(ped) ||
+            ENTITY::IS_ENTITY_A_MISSION_ENTITY(ped) || exists(PED::GET_VEHICLE_PED_IS_USING(ped, FALSE))) continue;
+        const int room = INTERIOR::GET_INTERIOR_FROM_ENTITY(ped);
+        if (room && !INTERIOR::IS_VALID_INTERIOR(room)) continue;
+        result.push_back({{ped.a, ped.b}, position(ped), room});
+    }
+#endif
     return result;
 }
 
@@ -362,6 +393,9 @@ EntityHandle ViceHookBackend::spawn(const MemberRecord& member, Position coords)
     }
 #ifndef SHELLCO_VISE
     entry->second.pending_outfit.assign(member.outfit.rbegin(), member.outfit.rend());
+    entry->second.outfit_owner = member.id;
+    if (const auto look = looks_.find(member.id); look != looks_.end())
+        entry->second.saved_look = look->second;
 #endif
     if (member.max_hp > 0) {
         ENTITY::SET_ENTITY_MAX_HEALTH(ped, member.max_hp);
@@ -496,6 +530,13 @@ bool ViceHookBackend::apply_role(EntityHandle id, const MemberRecord& member, co
     if (!script_thread() || player.handle != current_player_ || entity_state(id) != EntityState::alive) return false;
     auto& entry = peds_.at(id);
     if (entry.car.valid()) release_car(entry);
+#ifndef SHELLCO_VISE
+    // Keep the original complete look across role changes and respawns in this session.
+    // ViceHook outfit handles expire on unload and must never be serialized.
+    if (!entry.spawned && !looks_.contains(member.id) && looks_.size() < roster_limit) {
+        if (const auto look = outfitSave(entry.ped)) looks_.emplace(member.id, look);
+    }
+#endif
     entry.guard = member.role == Role::guard;
     entry.workplace = member.assigned_property_id;
     entry.threat = {};
@@ -703,10 +744,19 @@ void ViceHookBackend::maintain_roles(bool protect_player) {
     // and holding the pad every frame, then resume outfits after it closes.
     if (!can_stream) return;
     for (auto& [id, entry] : peds_) {
-        if (!entry.owned || entry.pending_outfit.empty() || entity_state(id) != EntityState::alive) continue;
+        if (!entry.owned || (!entry.saved_look && entry.pending_outfit.empty()) || entity_state(id) != EntityState::alive) continue;
+        if (entry.saved_look) {
+            const auto look = entry.saved_look;
+            entry.saved_look = 0;
+            if (outfitApply(entry.ped, look)) entry.pending_outfit.clear();
+            break;
+        }
         const auto key = entry.pending_outfit.back();
         entry.pending_outfit.pop_back();
         if (!pedWornEquip(entry.ped, key.data())) warn_once("A saved clothing item could not be restored");
+        if (entry.pending_outfit.empty() && !looks_.contains(entry.outfit_owner) && entity_state(id) == EntityState::alive) {
+            if (const auto look = outfitSave(entry.ped)) looks_.emplace(entry.outfit_owner, look);
+        }
         break;
     }
 #endif
@@ -840,6 +890,12 @@ void ViceHookBackend::notify(std::string_view message) {
 
 bool ViceHookBackend::cleanup() noexcept {
     if (script_thread()) clear_path();
+#ifndef SHELLCO_VISE
+    if (script_thread()) {
+        for (const auto& [id, look] : looks_) outfitRelease(look);
+        looks_.clear();
+    }
+#endif
     try { for (auto it = markers_.begin(); it != markers_.end();) remove_marker((it++)->first); } catch (...) {}
     try { for (auto it = peds_.begin(); it != peds_.end();) release((it++)->first); } catch (...) {}
     if (script_thread() && peds_.empty()) {

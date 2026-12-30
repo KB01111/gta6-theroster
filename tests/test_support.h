@@ -12,6 +12,8 @@ namespace shellco::test {
 
 struct MockGameBackend final : IGameBackend {
     std::map<std::string, Position> routes;
+    std::vector<PedestrianSample> walkers;
+    std::vector<PedestrianSample> pedestrians() const override { return walkers; }
     std::map<std::string, Position> nearby_interiors() const override { return routes; }
     std::map<EntityHandle, EntityState> entities;
     std::map<MarkerHandle, Marker> markers;

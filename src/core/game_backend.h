@@ -21,6 +21,12 @@ struct FocusTarget {
     MemberId member{};
 };
 
+struct PedestrianSample {
+    std::pair<std::uint64_t, std::uint64_t> identity;
+    Position position;
+    int interior{};
+};
+
 struct PedCandidate {
     EntityHandle handle{};
     std::uint64_t model{};
@@ -46,6 +52,7 @@ class CashUncertain : public std::runtime_error { using std::runtime_error::runt
 class IGameBackend {
 public:
     virtual std::map<std::string, Position> nearby_interiors() const { return {}; }
+    virtual std::vector<PedestrianSample> pedestrians() const { return {}; }
     virtual ~IGameBackend() = default;
     virtual std::optional<Player> player() = 0;
     virtual EntityHandle interaction_target() = 0;

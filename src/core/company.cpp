@@ -613,7 +613,35 @@ bool Company::discover_entrance(const Player& player, Seconds now) {
     const auto entrance = *doorway_;
     last_outside_.reset();
     doorway_.reset();
-    if (distance_squared(player.position, entrance) > 144 || state_.sites.size() >= catalog_limit - walk_in_limit) return false;
+    return distance_squared(player.position, entrance) <= 144 && remember_entrance(entrance);
+}
+
+bool Company::observe_pedestrians(const Player& player, Seconds now) {
+    decltype(crossings_) next;
+    bool added = false;
+    if (player.exploring && !player.indoors && state_.settings.entrance_blips) {
+        for (const auto& ped : game_.pedestrians()) {
+            if (!valid_site(ped.position)) continue;
+            if (!ped.interior) {
+                next.emplace(ped.identity, Crossing{ped.position, 0, now});
+                continue;
+            }
+            const auto prior = crossings_.find(ped.identity);
+            if (prior == crossings_.end()) continue;
+            const auto& crossing = prior->second;
+            if (now < crossing.time || now - crossing.time > 4 ||
+                distance_squared(crossing.outside, ped.position) > 64) continue;
+            if (!crossing.room)
+                next.emplace(ped.identity, Crossing{crossing.outside, ped.interior, crossing.time});
+            else if (crossing.room == ped.interior && remember_entrance(crossing.outside)) added = true;
+        }
+    }
+    crossings_.swap(next);
+    return added;
+}
+
+bool Company::remember_entrance(Position entrance) {
+    if (state_.sites.size() >= catalog_limit - walk_in_limit) return false;
     for (const auto& [id, point] : state_.sites) {
         if (id.starts_with("entry-") && distance_squared(point, entrance) < 100) return false;
         if (id.starts_with("walkin-") && distance_squared(point, entrance) < 625) return false;
@@ -641,6 +669,7 @@ void Company::tick(Seconds now) {
     }
     const auto player = game_.player();
     if (!player) {
+        crossings_.clear();
         last_outside_.reset();
         doorway_.reset();
         if (refresh_wallet(0, now) || !commands.empty() || indoors_) {
@@ -670,6 +699,7 @@ void Company::tick(Seconds now) {
         changed = true;
     }
     if (discover_entrance(*player, now)) changed = true;
+    if (observe_pedestrians(*player, now)) changed = true;
     dirty_ = dirty_ || changed;
     // Crossing a doorway changes the menu, not the persisted company.
     if (indoors_ != player->indoors) {
@@ -703,7 +733,8 @@ void Company::tick(Seconds now) {
     advance_patrol(*player, now);
     game_.maintain_roles(state_.settings.protect_player);
     auto markers = desired_markers(state_, catalog_, streamer_);
-    auto routes = state_.settings.entrance_blips ? game_.nearby_interiors() : std::map<std::string, Position>{};
+    auto routes = state_.settings.entrance_blips && state_.settings.route_blips ?
+        game_.nearby_interiors() : std::map<std::string, Position>{};
     std::erase_if(routes, [&](const auto& route) {
         return !valid_site(route.second) || catalog_.contains(route.first) ||
             distance_squared(route.second, player->position) > 160 * 160 ||

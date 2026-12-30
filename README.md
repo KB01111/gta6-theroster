@@ -2,6 +2,8 @@
 
 # Shell Co.
 
+On Native, Shell Co. watches nearby pedestrians crossing doorways while you explore on foot. Blue **Entry observed** pins remember a crossing by you or a pedestrian. To keep these and hide unconfirmed routes, leave **Walk-in pins** on and disable **Route suggestions** in Setup.
+
 On Suspect Native, hold **LT** while facing a pedestrian within 5 m. Press **D-pad Right** on the Shell Co. prompt beside the regular interaction menu. Pick bodyguard or auto duty, then issue weapons and armor. The same shortcut on a crew member opens their gear directly.
 
 **Possible walk-in** pins appear automatically while you explore outdoors on foot. Green pins show nearby interiors that the game can route pedestrians into. Doors may still be locked. **Sites → Walk-in properties** lists GPS destinations. Enter a building and stay inside for two seconds to remember its entrance. To hide ordinary listings, turn **Setup → For sale pins** off and leave **Walk-in pins** on.

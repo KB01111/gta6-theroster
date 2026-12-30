@@ -164,6 +164,7 @@ struct Settings {
     int max_catchup_days{2};
     bool sale_blips{true};
     bool entrance_blips{true};
+    bool route_blips{true};
 };
 
 struct CompanyState {

@@ -722,6 +722,39 @@ void staged_purchase() {
     CHECK(company.shutdown());
 }
 
+void pedestrian_entrances() {
+    TempDirectory folder;
+    std::ofstream(folder.path / "properties.json") << starter_catalog;
+    MockGameBackend game;
+    game.current_player->exploring = true;
+    const Position outside{34, 20, 1, 0};
+    game.routes["route-1"] = outside;
+    Company company(game, folder.path);
+    Command toggle;
+    toggle.action = Action::settings;
+    toggle.settings.route_blips = false;
+    CHECK(company.commands().push(toggle));
+    game.walkers = {{{1,2}, outside, 0}, {{3,4}, outside, 0}};
+    company.tick(100);
+    CHECK(company.snapshot()->nearby.empty() && game.markers.size() == 8);
+    game.walkers = {{{1,2}, {35,20,1,0}, 7}, {{3,4}, {60,20,1,0}, 8}, {{1,3}, outside, 7}};
+    company.tick(101);
+    CHECK(company.snapshot()->state.sites.empty());
+    game.walkers[0].interior = 8;
+    company.tick(102);
+    CHECK(company.snapshot()->state.sites.empty());
+    game.walkers = {{{1,2}, outside, 0}};
+    company.tick(103);
+    game.walkers[0].interior = 7;
+    game.walkers[0].position.x += 2;
+    company.tick(104);
+    company.tick(105);
+    CHECK(company.snapshot()->state.sites.at("entry-1") == outside && game.markers.size() == 9);
+    CHECK(company.shutdown());
+    const auto saved = load_company(folder.path / "data/company.json");
+    CHECK(!saved.state.settings.route_blips && saved.state.sites.at("entry-1") == outside);
+}
+
 void automatic_walk_ins() {
     TempDirectory folder;
     std::ofstream(folder.path / "properties.json") << starter_catalog;
@@ -1324,6 +1357,7 @@ int main() {
                            std::pair{"property sales", &property_sales},
                            std::pair{"visited entrances", &visited_entrances},
                            std::pair{"automatic walk-ins", &automatic_walk_ins},
+                           std::pair{"pedestrian entrances", &pedestrian_entrances},
                            std::pair{"patrol playthrough", &patrol_playthrough}, std::pair{"turf payday", &turf_payday},
                            std::pair{"auto duty", &auto_duty}, std::pair{"auto hiring", &auto_hiring},
                            std::pair{"streaming", &streaming}, std::pair{"economy", &economy},

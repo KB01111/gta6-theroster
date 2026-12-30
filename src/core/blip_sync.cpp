@@ -30,7 +30,7 @@ DesiredMarkers desired_markers(const CompanyState& state, const Catalog& catalog
     if (state.settings.entrance_blips) {
         for (const auto& [id, entrance] : state.sites)
             if (id.starts_with("entry-") && !catalog.contains(id))
-                result.emplace("entrance/" + id, Marker{entrance, 0, MarkerStyle::hideout, entrance_name(id) + " | Visited"});
+                result.emplace("entrance/" + id, Marker{entrance, 0, MarkerStyle::hideout, entrance_name(id) + " | Entry observed"});
     }
     for (const auto& [id, def] : catalog) {
         if (!def.coords_verified || !valid_position(def.coords)) continue;

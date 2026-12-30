@@ -20,7 +20,9 @@ public:
     void phone(NativePhone* phone) { phone_ = phone; }
     bool cleanup() noexcept;
     void scan_interiors(bool enabled);
+    void prune_looks(const CompanyState&);
     std::map<std::string, Position> nearby_interiors() const override;
+    std::vector<PedestrianSample> pedestrians() const override;
 #ifndef SHELLCO_VISE
     void enter_reload_handler() noexcept { reload_thread_ = std::this_thread::get_id(); }
 #endif
@@ -76,6 +78,8 @@ private:
         bool convoy_waiting{};
 #ifndef SHELLCO_VISE
         std::vector<OutfitKey> pending_outfit;
+        std::uint32_t saved_look{};
+        MemberId outfit_owner{};
 #endif
     };
     struct MapEntry {
@@ -129,6 +133,9 @@ private:
     std::vector<Entity> escort_groups_;
     Hash relationship_group_{};
     std::map<EntityHandle, PedEntry> peds_;
+#ifndef SHELLCO_VISE
+    std::map<MemberId, std::uint32_t> looks_;
+#endif
     std::vector<Ped> released_ambient_;
     std::map<MarkerHandle, MapEntry> markers_;
     std::set<std::string, std::less<>> warnings_;
