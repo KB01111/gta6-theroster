@@ -45,6 +45,8 @@ Company::Company(IGameBackend& game, const std::filesystem::path& mod)
         }
     }
     dirty_ = loaded.source != LoadSource::primary;
+    for (const auto& door : game_.known_entrances())
+        if (valid_site(door) && remember_entrance(door, false)) dirty_ = true;
     const auto cash = game_.player_cash();
     if (cash && *cash >= 0) wallet_ = cash;
     publish();
@@ -640,7 +642,7 @@ bool Company::observe_pedestrians(const Player& player, Seconds now) {
     return added;
 }
 
-bool Company::remember_entrance(Position entrance) {
+bool Company::remember_entrance(Position entrance, bool announce) {
     if (state_.sites.size() >= catalog_limit - walk_in_limit) return false;
     for (const auto& [id, point] : state_.sites) {
         if (id.starts_with("entry-") && distance_squared(point, entrance) < 100) return false;
@@ -650,7 +652,7 @@ bool Company::remember_entrance(Position entrance) {
         const auto id = "entry-" + std::to_string(n);
         if (state_.sites.contains(id) || catalog_.contains(id)) continue;
         state_.sites.emplace(id, entrance);
-        game_.notify(entrance_name(id) + " discovered / Sites");
+        if (announce) game_.notify(entrance_name(id) + " discovered / Sites");
         return true;
     }
     return false;

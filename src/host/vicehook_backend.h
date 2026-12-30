@@ -24,6 +24,11 @@ public:
     std::map<std::string, Position> nearby_interiors() const override;
     std::vector<PedestrianSample> pedestrians() const override;
 #ifndef SHELLCO_VISE
+    std::span<const Position> known_entrances() const override {
+        // Street side of a two-way pedestrian crossing on Suspect Native 3.2.0.
+        static constexpr Position doors[] = {{-2812.59f, -6321.16f, 4.34f, 0}};
+        return doors;
+    }
     void enter_reload_handler() noexcept { reload_thread_ = std::this_thread::get_id(); }
 #endif
 

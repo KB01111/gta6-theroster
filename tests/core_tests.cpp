@@ -722,6 +722,30 @@ void staged_purchase() {
     CHECK(company.shutdown());
 }
 
+void known_entrances() {
+    TempDirectory folder;
+    std::ofstream(folder.path / "properties.json") << starter_catalog;
+    MockGameBackend game;
+    const Position door{-2812.59f, -6321.16f, 4.34f, 0};
+    game.doors = {door, door, {}};
+    Company company(game, folder.path);
+    company.tick(100);
+    CHECK(company.snapshot()->state.sites.size() == 1);
+    CHECK(company.snapshot()->state.sites.at("entry-1") == door);
+    CHECK(game.markers.size() == 9);
+    game.current_player->position = {-2817.56f, -6319.35f, 4.36f, 0};
+    game.current_player->indoors = game.current_player->exploring = true;
+    Command listing;
+    listing.action = Action::list_room;
+    listing.text = "hideout";
+    CHECK(company.commands().push(listing));
+    company.tick(101);
+    CHECK(company.shutdown());
+    Company loaded(game, folder.path);
+    CHECK(loaded.snapshot()->state.sites.size() == 1);
+    CHECK(loaded.snapshot()->state.sites.begin()->first.starts_with("walkin-"));
+}
+
 void pedestrian_entrances() {
     TempDirectory folder;
     std::ofstream(folder.path / "properties.json") << starter_catalog;
@@ -1357,6 +1381,7 @@ int main() {
                            std::pair{"property sales", &property_sales},
                            std::pair{"visited entrances", &visited_entrances},
                            std::pair{"automatic walk-ins", &automatic_walk_ins},
+                           std::pair{"known entrances", &known_entrances},
                            std::pair{"pedestrian entrances", &pedestrian_entrances},
                            std::pair{"patrol playthrough", &patrol_playthrough}, std::pair{"turf payday", &turf_payday},
                            std::pair{"auto duty", &auto_duty}, std::pair{"auto hiring", &auto_hiring},

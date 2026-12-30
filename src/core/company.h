@@ -35,7 +35,7 @@ public:
 private:
     void advance_patrol(const Player&, Seconds);
     bool discover_entrance(const Player&, Seconds);
-    bool remember_entrance(Position);
+    bool remember_entrance(Position, bool announce = true);
     bool observe_pedestrians(const Player&, Seconds);
     struct Crossing { Position outside; int room{}; Seconds time{}; };
     std::map<std::pair<std::uint64_t, std::uint64_t>, Crossing> crossings_;
