@@ -1,4 +1,5 @@
 #include "core/company.h"
+#include "core/outfit.h"
 #include "core/phone_menu.h"
 #include "core/property_engine.h"
 #include "core/roster_engine.h"
@@ -722,6 +723,29 @@ void staged_purchase() {
     CHECK(company.shutdown());
 }
 
+void outfit_capacity() {
+    std::array<OutfitKey, outfit_limit> saved{};
+    std::array<std::uint32_t, outfit_limit> worn{};
+    for (std::size_t i = 0; i < saved.size(); ++i) {
+        saved[i][0] = static_cast<std::uint8_t>(i + 1);
+        saved[i][3] = 0xe8;
+        saved[i][11] = 0xff;
+        worn[i] = outfit_item(saved[i]);
+    }
+    CHECK(worn[0] == 0xe8000001u);
+    CHECK(missing_pieces(saved, worn) == 0);
+    worn.back() = 42;
+    CHECK(missing_pieces(saved, worn) == 1);
+    std::swap(worn.front(), worn.back());
+    std::array<std::uint32_t, 54> layered{};
+    std::ranges::copy(worn, layered.begin());
+    layered[53] = outfit_item(saved.back());
+    CHECK(missing_pieces(saved, layered) == 0);
+    CHECK(missing_pieces(saved, std::span(layered).first(32)) == 1);
+    layered[2] = 0;
+    CHECK(missing_pieces(saved, std::span(layered).first(32)) == 2);
+}
+
 void conversation_range() {
     const Position origin{10, 10, 2, 0};
     CHECK(in_conversation_range(origin, 0, 1, {10, 12.5f, 2, 0}));
@@ -1400,6 +1424,7 @@ int main() {
                            std::pair{"property sales", &property_sales},
                            std::pair{"visited entrances", &visited_entrances},
                            std::pair{"automatic walk-ins", &automatic_walk_ins},
+                           std::pair{"outfit capacity", &outfit_capacity},
                            std::pair{"conversation range", &conversation_range},
                            std::pair{"known entrances", &known_entrances},
                            std::pair{"pedestrian entrances", &pedestrian_entrances},

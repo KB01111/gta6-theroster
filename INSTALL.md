@@ -82,7 +82,7 @@ When the game has no target, Shell Co. checks for one visible person on foot dir
 
 On Native, blue **Entry observed** markers also appear when a nearby pedestrian walks from outdoors into the same interior for two consecutive samples. The pin marks their last outdoor position. Turn off **Setup → Route suggestions** to hide unconfirmed routes from the list. NPC access does not guarantee player access or continuing availability during missions.
 
-Native keeps complete recruit outfits for repeat spawns during a session. On a fresh game launch the plugin restores individual saved pieces. The game may decline some items.
+Native remembers recruit outfits for repeat spawns during a session. After a restart, it restores up to 32 saved pieces while the panel is closed. It checks the worn items, retries missing pieces once, and only caches a restored outfit after finding every saved item. The game may still reject incompatible pieces.
 
 Versions 0.7.x and 0.8.x upgrade company saves to schema 7. Back up company data first. Restore the matching backup if you downgrade.
 

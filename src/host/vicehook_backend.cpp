@@ -1,6 +1,7 @@
 #include "host/vicehook_backend.h"
 #include "host/phone_app.h"
 #include "host/verified_natives.h"
+#include "core/outfit.h"
 
 #include <algorithm>
 #include <array>
@@ -85,6 +86,24 @@ std::uint32_t colour_for(MarkerStyle style) {
     }
     return VH_MARKER_COLOUR_WHITE;
 }
+
+#ifndef SHELLCO_VISE
+// An empty result means the pass is still running. Otherwise return the number missing.
+std::optional<std::size_t> restore_piece(Ped ped, const std::vector<OutfitKey>& saved, std::size_t& next) {
+    // Random spawns can wear more than the company save's 32 stored keys.
+    std::array<VhWornPiece, 96> pieces{};
+    const auto count = pedWorn(ped, pieces.data(), static_cast<int>(pieces.size()));
+    std::array<std::uint32_t, 96> items{};
+    const auto end = pieces.begin() + std::clamp(count, 0, static_cast<int>(pieces.size()));
+    std::transform(pieces.begin(), end, items.begin(), [](auto piece) { return piece.item; });
+    while (next < saved.size() && std::ranges::find(items, outfit_item(saved[next])) != items.end()) ++next;
+    if (next == saved.size()) return missing_pieces(saved, items);
+
+    // Equip can yield. Check the actual worn list on a later tick before caching.
+    pedWornEquip(ped, saved[next++].data());
+    return std::nullopt;
+}
+#endif
 
 std::uint32_t joaat(std::string_view key) {
     std::uint32_t hash = 0;
@@ -411,7 +430,7 @@ EntityHandle ViceHookBackend::spawn(const MemberRecord& member, Position coords)
         return 0;
     }
 #ifndef SHELLCO_VISE
-    entry->second.pending_outfit.assign(member.outfit.rbegin(), member.outfit.rend());
+    entry->second.original_outfit = member.outfit;
     entry->second.outfit_owner = member.id;
     if (const auto look = looks_.find(member.id); look != looks_.end())
         entry->second.saved_look = look->second;
@@ -792,19 +811,35 @@ void ViceHookBackend::maintain_roles(bool protect_player) {
     // and holding the pad every frame, then resume outfits after it closes.
     if (!can_stream) return;
     for (auto& [id, entry] : peds_) {
-        if (!entry.owned || (!entry.saved_look && entry.pending_outfit.empty()) || entity_state(id) != EntityState::alive) continue;
+        if (!entry.owned || (!entry.saved_look && entry.original_outfit.empty()) || entity_state(id) != EntityState::alive) continue;
         if (entry.saved_look) {
             const auto look = entry.saved_look;
             entry.saved_look = 0;
-            if (outfitApply(entry.ped, look)) entry.pending_outfit.clear();
+            if (outfitApply(entry.ped, look)) entry.original_outfit.clear();
+            else {
+                looks_.erase(entry.outfit_owner);
+                outfitRelease(look);
+            }
             break;
         }
-        const auto key = entry.pending_outfit.back();
-        entry.pending_outfit.pop_back();
-        if (!pedWornEquip(entry.ped, key.data())) warn_once("A saved clothing item could not be restored");
-        if (entry.pending_outfit.empty() && !looks_.contains(entry.outfit_owner) && entity_state(id) == EntityState::alive) {
+        if (entry.outfit_retry && std::chrono::steady_clock::now() < entry.retry_after) continue;
+        const auto missing = restore_piece(entry.ped, entry.original_outfit, entry.next_piece);
+        if (!missing) break;
+        if (*missing && !entry.outfit_retry) {
+            entry.outfit_retry = true;
+            entry.retry_after = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            entry.next_piece = 0;
+            std::ranges::reverse(entry.original_outfit);
+            break;
+        }
+        if (*missing) {
+            warn_once("Crew member " + std::to_string(entry.outfit_owner) + " missing " +
+                std::to_string(*missing) + " of " + std::to_string(entry.original_outfit.size()) +
+                " saved outfit pieces after retry. Outfit not cached.");
+        } else if (!looks_.contains(entry.outfit_owner) && entity_state(id) == EntityState::alive) {
             if (const auto look = outfitSave(entry.ped)) looks_.emplace(entry.outfit_owner, look);
         }
+        entry.original_outfit.clear();
         break;
     }
 #endif

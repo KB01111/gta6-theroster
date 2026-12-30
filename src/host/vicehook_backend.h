@@ -82,7 +82,10 @@ private:
         std::chrono::steady_clock::time_point next_drive{};
         bool convoy_waiting{};
 #ifndef SHELLCO_VISE
-        std::vector<OutfitKey> pending_outfit;
+        std::vector<OutfitKey> original_outfit;
+        std::size_t next_piece{};
+        bool outfit_retry{};
+        std::chrono::steady_clock::time_point retry_after{};
         std::uint32_t saved_look{};
         MemberId outfit_owner{};
 #endif
