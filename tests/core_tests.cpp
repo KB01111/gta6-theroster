@@ -722,6 +722,17 @@ void staged_purchase() {
     CHECK(company.shutdown());
 }
 
+void conversation_range() {
+    const Position origin{10, 10, 2, 0};
+    CHECK(in_conversation_range(origin, 0, 1, {10, 12.5f, 2, 0}));
+    CHECK(in_conversation_range(origin, -1, 0, {8, 10.4f, 2, 0}));
+    CHECK(!in_conversation_range(origin, 0, 1, {10, 9, 2, 0}));
+    CHECK(!in_conversation_range(origin, 0, 1, {11, 11, 2, 0}));
+    CHECK(!in_conversation_range(origin, 0, 1, {10, 13, 2, 0}));
+    CHECK(!in_conversation_range(origin, 0, 1, {10, 11, 4, 0}));
+    CHECK(!in_conversation_range(origin, 0, 0, {10, 11, 2, 0}));
+}
+
 void known_entrances() {
     TempDirectory folder;
     std::ofstream(folder.path / "properties.json") << starter_catalog;
@@ -1389,6 +1400,7 @@ int main() {
                            std::pair{"property sales", &property_sales},
                            std::pair{"visited entrances", &visited_entrances},
                            std::pair{"automatic walk-ins", &automatic_walk_ins},
+                           std::pair{"conversation range", &conversation_range},
                            std::pair{"known entrances", &known_entrances},
                            std::pair{"pedestrian entrances", &pedestrian_entrances},
                            std::pair{"patrol playthrough", &patrol_playthrough}, std::pair{"turf payday", &turf_payday},

@@ -261,9 +261,28 @@ EntityHandle ViceHookBackend::interaction_target() {
         (phone_ && phone_->mission_active())) return 0;
     verified::EntityBuffer target{};
     const auto index = PLAYER::GET_PLAYER_INDEX();
-    if (!PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY(index, target.address(), FALSE, FALSE) &&
-        !PLAYER::GET_PLAYER_TARGET_ENTITY(index, target.address())) return 0;
-    const auto ped = target.entity;
+    const bool targeted = PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY(index, target.address(), FALSE, FALSE) ||
+        PLAYER::GET_PLAYER_TARGET_ENTITY(index, target.address());
+    Entity ped = targeted ? target.entity : Entity{};
+#ifndef SHELLCO_VISE
+    if (!targeted && !exists(PED::GET_VEHICLE_PED_IS_USING(player_ped_, FALSE))) {
+        const auto origin = position(player_ped_);
+        const auto center = vector(origin);
+        const auto forward = ENTITY::GET_ENTITY_FORWARD_VECTOR(player_ped_);
+        std::array<Entity, 12> nearby{};
+        const auto count = worldGetNear(VH_WORLD_PEDS, &center, 2.5f, nearby.data(), static_cast<int>(nearby.size()));
+        if (count >= static_cast<int>(nearby.size())) return 0;
+        for (int i = 0; i < count; ++i) {
+            const auto other = nearby[i];
+            if (other == player_ped_ || !exists(other) ||
+                !in_conversation_range(origin, forward.x, forward.y, position(other)) ||
+                !PED::IS_PED_HUMAN(other) || dead(other) || exists(PED::GET_VEHICLE_PED_IS_USING(other, FALSE)) ||
+                !ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(player_ped_, other, TRUE, FALSE)) continue;
+            if (ped.valid()) return 0; // Wait for explicit focus in a crowd.
+            ped = other;
+        }
+    }
+#endif
     if (!exists(ped) || ped == player_ped_ || !ENTITY::IS_ENTITY_A_PED(ped) || !PED::IS_PED_HUMAN(ped) ||
         PED::IS_PED_A_PLAYER(ped) || dead(ped) || distance_squared(position(ped), position(player_ped_)) > 25) return 0;
     for (const auto& [id, entry] : peds_) if (entry.owned && entry.ped == ped) return id;
@@ -577,6 +596,10 @@ void ViceHookBackend::defend(PedEntry& guard, Position center, bool enabled) {
     // Sample one direction per reconciliation tick to bound work at staffed sites.
     const auto target = nearest_ped(center, scan_offsets[guard.scan_direction++ % scan_offsets.size()]);
     if (!hostile(target)) return;
+    // NPCs can holster an issued weapon while following. Draw it once on engagement.
+    const auto weapon = guard.kit.weapon;
+    if (weapon && !guard.pending_weapon && WEAPON::HAS_PED_GOT_WEAPON(guard.ped, weapon, 0, FALSE))
+        WEAPON::SET_CURRENT_PED_WEAPON(guard.ped, weapon, TRUE, 0, FALSE, FALSE, 0);
     TASK::TASK_COMBAT_PED(guard.ped, target, 0, 16, 0, 0);
     guard.threat = target;
 }
