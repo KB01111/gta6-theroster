@@ -4,7 +4,7 @@
 
 On Suspect Native, hold **LT** while facing a pedestrian within 5 m. Press **D-pad Right** on the Shell Co. prompt beside the regular interaction menu. Pick bodyguard or auto duty, then issue weapons and armor. The same shortcut on a crew member opens their gear directly.
 
-Enter buildings on foot outside missions and stay inside for two seconds. Shell Co. remembers up to 32 visited entrances. Turn **Setup → For sale pins** off and leave **Walk-in pins** on to show discovered entrances and walk-in listings alongside owned properties. **Sites → Walk-in properties** lists GPS destinations.
+**Possible walk-in** pins appear automatically while you explore outdoors on foot. Green pins show nearby interiors that the game can route pedestrians into. Doors may still be locked. **Sites → Walk-in properties** lists GPS destinations. Enter a building and stay inside for two seconds to remember its entrance. To hide ordinary listings, turn **Setup → For sale pins** off and leave **Walk-in pins** on.
 
 A Windows x64 story-mode gang and company plugin for Suspect Native 3.1.0 and 3.1.1 with ViceHook 0.37.0. A separate build supports VISE 0.9.5. Recruit a persistent crew, assign guards and managers, and operate eight fixed properties plus up to twelve walk-ins through the phone or F6.
 

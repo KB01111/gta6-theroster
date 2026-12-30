@@ -11,6 +11,8 @@ namespace shellco::test {
 #define CHECK(condition) do { if (!(condition)) throw std::runtime_error(#condition); } while (false)
 
 struct MockGameBackend final : IGameBackend {
+    std::map<std::string, Position> routes;
+    std::map<std::string, Position> nearby_interiors() const override { return routes; }
     std::map<EntityHandle, EntityState> entities;
     std::map<MarkerHandle, Marker> markers;
     std::optional<PedCandidate> target;

@@ -722,6 +722,45 @@ void staged_purchase() {
     CHECK(company.shutdown());
 }
 
+void automatic_walk_ins() {
+    TempDirectory folder;
+    std::ofstream(folder.path / "properties.json") << starter_catalog;
+    MockGameBackend game;
+    Company company(game, folder.path);
+    auto& player = *game.current_player;
+    player.exploring = true;
+    player.position = {100, 100, 5, 0};
+    const Position destination{150, 100, 5, 0};
+    game.routes = {{"route-1", destination}, {"route-2", {}}, {"route-3", {800, 100, 5, 0}}};
+    company.tick(100);
+    CHECK(company.snapshot()->nearby.size() == 1 && game.markers.size() == 9);
+    CHECK(company.snapshot()->state.sites.empty());
+    PhoneMenu menu;
+    menu.open(company);
+    choose(menu, "Choose a first property");
+    choose(menu, "Walk-in properties");
+    choose(menu, "Possible walk-in 1");
+    company.tick(101);
+    CHECK(game.destination == destination);
+    Command toggle;
+    toggle.action = Action::settings;
+    toggle.settings.entrance_blips = false;
+    CHECK(company.commands().push(toggle));
+    company.tick(102);
+    CHECK(game.markers.size() == 8 && company.snapshot()->nearby.empty());
+    toggle.settings.entrance_blips = true;
+    CHECK(company.commands().push(toggle));
+    player.position = destination;
+    company.tick(103);
+    CHECK(game.markers.size() == 9);
+    player.indoors = true;
+    company.tick(104);
+    company.tick(105);
+    CHECK(company.snapshot()->nearby.empty() && game.markers.size() == 9);
+    CHECK(company.snapshot()->state.sites.size() == 1);
+    CHECK(company.shutdown());
+}
+
 void visited_entrances() {
     TempDirectory folder;
     std::ofstream(folder.path / "properties.json") << starter_catalog;
@@ -1284,6 +1323,7 @@ int main() {
                            std::pair{"walk-in listings", &walk_in_listings},
                            std::pair{"property sales", &property_sales},
                            std::pair{"visited entrances", &visited_entrances},
+                           std::pair{"automatic walk-ins", &automatic_walk_ins},
                            std::pair{"patrol playthrough", &patrol_playthrough}, std::pair{"turf payday", &turf_payday},
                            std::pair{"auto duty", &auto_duty}, std::pair{"auto hiring", &auto_hiring},
                            std::pair{"streaming", &streaming}, std::pair{"economy", &economy},

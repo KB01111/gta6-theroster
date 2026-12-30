@@ -190,6 +190,7 @@ void script_main() noexcept {
                 active_keys = 0;
             }
             runtime->phone.frame(runtime->company, std::span(batch).first(count));
+            runtime->backend.scan_interiors(runtime->company.snapshot()->state.settings.entrance_blips);
             const auto time = steady_clock::now();
             if (runtime->company.commands().pending() || time - last_tick >= milliseconds(750)) {
                 last_tick = time;

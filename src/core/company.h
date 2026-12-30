@@ -18,6 +18,7 @@ struct Snapshot {
     bool indoors{};
     std::string current_walk_in;
     FocusTarget hire;
+    std::map<std::string, Position> nearby;
 };
 
 class Company {
@@ -58,6 +59,7 @@ private:
     bool indoors_{};
     std::string current_walk_in_;
     FocusTarget hire_{};
+    std::map<std::string, Position> nearby_;
     std::optional<Player> last_outside_;
     std::optional<Position> doorway_;
     Seconds last_outside_time_{};

@@ -52,7 +52,7 @@ Company::Company(IGameBackend& game, const std::filesystem::path& mod)
 
 void Company::publish() {
     snapshot_.store(std::make_shared<const Snapshot>(Snapshot{state_, catalog_, project_day(state_, catalog_), wallet_,
-        result_, indoors_, current_walk_in_, hire_}));
+        result_, indoors_, current_walk_in_, hire_, nearby_}));
 }
 
 bool Company::refresh_wallet(EntityHandle player, Seconds now) {
@@ -491,6 +491,11 @@ void Company::execute(const Command& command, const Player& player, Seconds now,
         result_ = "Company saved";
         return;
     case Action::waypoint: {
+        if (nearby_.contains(command.property)) {
+            if (!game_.waypoint(nearby_.at(command.property))) throw std::runtime_error("Waypoint unavailable");
+            result_ = "GPS to possible walk-in";
+            return;
+        }
         if (command.property.starts_with("entry-") && state_.sites.contains(command.property)) {
             if (!game_.waypoint(state_.sites.at(command.property))) throw std::runtime_error("Waypoint unavailable");
             result_ = "GPS to " + entrance_name(command.property);
@@ -697,7 +702,23 @@ void Company::tick(Seconds now) {
     }
     advance_patrol(*player, now);
     game_.maintain_roles(state_.settings.protect_player);
-    blips_.reconcile(desired_markers(state_, catalog_, streamer_), game_);
+    auto markers = desired_markers(state_, catalog_, streamer_);
+    auto routes = state_.settings.entrance_blips ? game_.nearby_interiors() : std::map<std::string, Position>{};
+    std::erase_if(routes, [&](const auto& route) {
+        return !valid_site(route.second) || catalog_.contains(route.first) ||
+            distance_squared(route.second, player->position) > 160 * 160 ||
+            std::ranges::any_of(state_.sites, [&](const auto& site) {
+                return (site.first.starts_with("entry-") || site.first.starts_with("walkin-")) &&
+                    distance_squared(route.second, site.second) < 225;
+            });
+    });
+    if (routes != nearby_) {
+        nearby_ = std::move(routes);
+        changed = true;
+    }
+    for (const auto& [id, point] : nearby_)
+        markers.emplace("route/" + id, Marker{point, 0, MarkerStyle::front_business, "Possible walk-in " + id.substr(6)});
+    blips_.reconcile(markers, game_);
     if (refresh_wallet(player->handle, now)) changed = true;
     if (changed) publish();
     if (dirty_ && (now < last_save_attempt_ || now - last_save_attempt_ >= 5)) {

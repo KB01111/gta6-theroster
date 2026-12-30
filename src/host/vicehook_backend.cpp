@@ -118,7 +118,89 @@ void ViceHookBackend::warn_once(std::string_view message) {
     if (warnings_.emplace(message).second) warn(message);
 }
 
+void ViceHookBackend::clear_path() {
+    if (path_ >= 0) PATHFIND::_NAVMESH_CLEAR_REQUESTED_PATH(path_);
+    path_ = -1;
+}
+
+std::map<std::string, Position> ViceHookBackend::nearby_interiors() const {
+    std::map<std::string, Position> result;
+    for (const auto& [room, pin] : routes_)
+        result.emplace("route-" + std::to_string(pin.number), pin.point);
+    return result;
+}
+
+void ViceHookBackend::scan_interiors(bool enabled) {
+    if (!enabled || !street_ || !exists(player_ped_)) {
+        clear_path();
+        return;
+    }
+    // Sample loaded interiors in expanding squares. Never request streaming or move the player.
+    static const auto offsets = [] {
+        std::vector<Vector3> grid;
+        for (int r = 0; r <= 24; ++r)
+            for (int x = -r; x <= r; ++x)
+                for (int y = -r; y <= r; ++y)
+                    if (std::abs(x) == r || std::abs(y) == r)
+                        for (float dz : {1.f, 4.f, -2.f}) grid.push_back({4.f*x, 4.f*y, dz, 0});
+        return grid;
+    }();
+    const auto now = std::chrono::steady_clock::now();
+    if (path_ >= 0) {
+        if (PATHFIND::_NAVMESH_REQUESTED_PATH_WAYPOINTS_FOUND(path_)) {
+            const int count = PATHFIND::_NAVMESH_REQUESTED_PATH_NUM_WAYPOINTS(path_);
+            if (count > 0 && count <= 512) {
+                const auto end = PATHFIND::_NAVMESH_REQUESTED_PATH_WAYPOINT_BY_INDEX(path_, count - 1);
+                const Position point{end.x, end.y, end.z, 0};
+                if (valid_site(point) && distance_squared(point, *street_) < 160*160 &&
+                    INTERIOR::GET_INTERIOR_AT_COORDS(end) == path_room_ &&
+                    INTERIOR::IS_VALID_INTERIOR(path_room_)) {
+                    routes_.emplace(path_room_, RoutePin{point, ++route_number_});
+                    logger_.write("INFO", "Walking route " + std::to_string(route_number_) +
+                        " reached interior " + std::to_string(path_room_) + " in " + std::to_string(count) + " points");
+                }
+            }
+            clear_path();
+        } else if (++path_frames_ >= 30) clear_path();
+        return;
+    }
+    if (!valid_site(scan_origin_) || distance_squared(scan_origin_, *street_) > 36*36 ||
+        (sample_ == offsets.size() && now >= rescan_)) {
+        scan_origin_ = *street_;
+        sample_ = 0;
+        route_attempts_.clear();
+        std::erase_if(routes_, [&](const auto& pair) {
+            return distance_squared(pair.second.point, scan_origin_) > 145*145 ||
+                INTERIOR::GET_INTERIOR_AT_COORDS(vector(pair.second.point)) != pair.first;
+        });
+    }
+    if (sample_ == offsets.size() || routes_.size() >= 16) return;
+    if (route_cooldown_) --route_cooldown_;
+    for (int i = 0; i < 12 && sample_ < offsets.size(); ++i) {
+        const auto offset = offsets[sample_++];
+        const Vector3 point{scan_origin_.x + offset.x, scan_origin_.y + offset.y, scan_origin_.z + offset.z, 0};
+        const int room = INTERIOR::GET_INTERIOR_AT_COORDS(point);
+        if (!room || routes_.contains(room) || !INTERIOR::IS_VALID_INTERIOR(room)) continue;
+        auto& attempts = route_attempts_[room];
+        if (attempts >= 3) continue;
+        // The game can decline a second query immediately after a successful one.
+        // Revisit this sample after a short gap instead of losing the entire room.
+        if (route_cooldown_) {
+            --sample_;
+            break;
+        }
+        ++attempts;
+        route_cooldown_ = 12;
+        path_room_ = room;
+        path_frames_ = 0;
+        path_ = PATHFIND::NAVMESH_REQUEST_PATH(player_ped_, vector(*street_), point, 0);
+        break;
+    }
+    if (sample_ == offsets.size()) rescan_ = now + std::chrono::seconds(30);
+}
+
 std::optional<Player> ViceHookBackend::player() {
+    street_.reset();
     if (!script_thread()) return std::nullopt;
     const auto ped = PLAYER::PLAYER_PED_ID();
     if (!exists(ped) || dead(ped)) return std::nullopt;
@@ -139,6 +221,7 @@ std::optional<Player> ViceHookBackend::player() {
     }
     const auto room = INTERIOR::GET_INTERIOR_FROM_ENTITY(ped);
     const bool exploring = !exists(PED::GET_VEHICLE_PED_IS_USING(ped, FALSE)) && (!phone_ || !phone_->mission_active());
+    if (exploring && !room && valid_site(coords)) street_ = coords;
     return Player{current_player_, coords, exploring && room && INTERIOR::IS_VALID_INTERIOR(room), exploring};
 }
 
@@ -756,6 +839,7 @@ void ViceHookBackend::notify(std::string_view message) {
 }
 
 bool ViceHookBackend::cleanup() noexcept {
+    if (script_thread()) clear_path();
     try { for (auto it = markers_.begin(); it != markers_.end();) remove_marker((it++)->first); } catch (...) {}
     try { for (auto it = peds_.begin(); it != peds_.end();) release((it++)->first); } catch (...) {}
     if (script_thread() && peds_.empty()) {

@@ -442,6 +442,12 @@ void PhoneMenu::properties(const Snapshot& snapshot) {
             command(entrance_name(id), route, "Visited entrance / Set GPS");
             rows_.back().destination = id;
         }
+        for (const auto& [id, point] : snapshot.nearby) {
+            auto route = action(Action::waypoint);
+            route.property = id;
+            command("Possible walk-in " + id.substr(6), route, "Walking route / Check door");
+            rows_.back().destination = id;
+        }
         return;
     }
     if (page_ == Page::staff) {
@@ -607,7 +613,7 @@ void PhoneMenu::settings(const Snapshot& snapshot) {
     update("For sale pins", next, current.sale_blips ? "On / Fixed sites" : "Off / Hide fixed listings");
     next = current;
     next.entrance_blips = !current.entrance_blips;
-    update("Walk-in pins", next, current.entrance_blips ? "On / Visited entrances" : "Off / Owned still shown");
+    update("Walk-in pins", next, current.entrance_blips ? "On / Nearby and visited" : "Off / Owned still shown");
     add("Streaming radius", std::to_string(static_cast<int>(current.spawn_radius)) + " m spawn / " +
         std::to_string(static_cast<int>(current.despawn_radius)) + " m release", [this, current] {
             auto cmd = action(Action::settings);

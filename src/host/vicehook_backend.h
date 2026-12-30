@@ -19,6 +19,8 @@ public:
     static bool supported_build();
     void phone(NativePhone* phone) { phone_ = phone; }
     bool cleanup() noexcept;
+    void scan_interiors(bool enabled);
+    std::map<std::string, Position> nearby_interiors() const override;
 #ifndef SHELLCO_VISE
     void enter_reload_handler() noexcept { reload_thread_ = std::this_thread::get_id(); }
 #endif
@@ -98,6 +100,17 @@ private:
     bool sync_marker(MapEntry&, const Marker&);
 
     Logger& logger_;
+    struct RoutePin { Position point; unsigned number; };
+    std::map<int, RoutePin> routes_;
+    std::map<int, unsigned> route_attempts_;
+    unsigned route_cooldown_{};
+    Position scan_origin_{};
+    std::optional<Position> street_;
+    std::size_t sample_{};
+    unsigned route_number_{};
+    int path_{-1}, path_room_{}, path_frames_{};
+    std::chrono::steady_clock::time_point rescan_{};
+    void clear_path();
     NativePhone* phone_{};
 #ifdef SHELLCO_VISE
     const std::thread::id thread_{std::this_thread::get_id()};

@@ -45,6 +45,7 @@ class CashUncertain : public std::runtime_error { using std::runtime_error::runt
 
 class IGameBackend {
 public:
+    virtual std::map<std::string, Position> nearby_interiors() const { return {}; }
     virtual ~IGameBackend() = default;
     virtual std::optional<Player> player() = 0;
     virtual EntityHandle interaction_target() = 0;
