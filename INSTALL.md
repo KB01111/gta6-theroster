@@ -72,13 +72,13 @@ Open **Crew → [member] → Gear & vehicle** from the phone or F6. Use the D-pa
 
 Use **Sell property** from the property page, even from a distance. **Keep property** cancels. **Confirm sale** credits half the purchase and upgrade costs to your treasury and resets upgrades, turf and rackets. Manual staff move to the bench and automatic staff take new assignments. Selling your HQ clears its designation. Finish or cancel patrols involving the property first. Sold walk-ins remain listed until you remove them.
 
-**Walk-in pins** is on by default. Walk outdoors off mission and allow about 20 seconds for the nearby scan. The mod checks loaded interiors within a square extending 96 m in each direction and shows up to 16 green **Possible walk-in** pins. Each has a pedestrian route ending in the building. A locked door can still block access. Use **Sites → Walk-in properties** to set GPS. These suggestions change with your location and do not consume purchase slots.
+**Walk-in pins** is on by default. Walk outdoors off mission and allow about 20 seconds for the nearby scan. **Sites → Walk-in properties** lists up to 16 **Possible walk-in** suggestions. Select one to set GPS. These unconfirmed routes never create minimap pins and may end outside a building or behind a locked door.
 
 Enter a building on foot and stay inside for two seconds to remember the doorway. The map remembers up to 32 visited entrances. Listing or buying a nearby walk-in replaces its discovery pin. **Setup → Walk-in pins** controls scanning, visited pins and unowned walk-in listings separately from **For sale pins**.
 
 On Suspect Native, hold **LT** within 5 m of a person until the interaction prompt appears. Use **D-pad Right** for recruitment or crew equipment. Release LT and choose with A. A new recruit goes directly to gear selection. If your target leaves, focus again. Story characters and combatants are excluded.
 
-On Native, blue **Entry observed** markers also appear when a nearby pedestrian walks from outdoors into the same interior for two consecutive samples. The pin marks their last outdoor position. Turn off **Setup → Route suggestions** to hide unconfirmed green routes. NPC access does not guarantee player access or continuing availability during missions.
+On Native, blue **Entry observed** markers also appear when a nearby pedestrian walks from outdoors into the same interior for two consecutive samples. The pin marks their last outdoor position. Turn off **Setup → Route suggestions** to hide unconfirmed routes from the list. NPC access does not guarantee player access or continuing availability during missions.
 
 Native keeps complete recruit outfits for repeat spawns during a session. On a fresh game launch the plugin restores individual saved pieces. The game may decline some items.
 

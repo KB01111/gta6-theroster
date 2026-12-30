@@ -728,10 +728,13 @@ void known_entrances() {
     MockGameBackend game;
     const Position door{-2812.59f, -6321.16f, 4.34f, 0};
     game.doors = {door, door, {}};
+    game.current_player->position = door;
+    game.routes["route-1"] = {-2829.95f, -6319.1f, 6.45f, 0};
     Company company(game, folder.path);
     company.tick(100);
     CHECK(company.snapshot()->state.sites.size() == 1);
     CHECK(company.snapshot()->state.sites.at("entry-1") == door);
+    CHECK(company.snapshot()->nearby.empty());
     CHECK(game.markers.size() == 9);
     game.current_player->position = {-2817.56f, -6319.35f, 4.36f, 0};
     game.current_player->indoors = game.current_player->exploring = true;
@@ -790,7 +793,7 @@ void automatic_walk_ins() {
     const Position destination{150, 100, 5, 0};
     game.routes = {{"route-1", destination}, {"route-2", {}}, {"route-3", {800, 100, 5, 0}}};
     company.tick(100);
-    CHECK(company.snapshot()->nearby.size() == 1 && game.markers.size() == 9);
+    CHECK(company.snapshot()->nearby.size() == 1 && game.markers.size() == 8);
     CHECK(company.snapshot()->state.sites.empty());
     PhoneMenu menu;
     menu.open(company);
@@ -808,8 +811,11 @@ void automatic_walk_ins() {
     toggle.settings.entrance_blips = true;
     CHECK(company.commands().push(toggle));
     player.position = destination;
+    for (int n = 2; n <= 16; ++n)
+        game.routes["route-" + std::to_string(n)] = {150.f + n * 2.f, 100, 5, 0};
     company.tick(103);
-    CHECK(game.markers.size() == 9);
+    CHECK(company.snapshot()->nearby.size() == 16 && game.markers.size() == 8);
+    game.routes = {{"route-1", destination}};
     player.indoors = true;
     company.tick(104);
     company.tick(105);
@@ -1065,10 +1071,12 @@ void walk_in_properties() {
     CHECK(company.snapshot()->state.treasury == 150 && company.snapshot()->state.members.at(1).xp == 100);
     CHECK(menu.input(Button::back));
     select("Walk-in properties");
-    select("Deposit $2,850");
-    select("Buy business");
-    CHECK(company.snapshot()->state.treasury == 3000 && game.markers.size() == 9);
+    CHECK(menu.rows().at(1).label == "Shift complete");
+    CHECK(std::ranges::none_of(menu.rows(), [](const auto& row) { return row.label == "Buy business"; }));
     game.current_player->position.x += 50;
+    tick();
+    select("Deposit $2,850");
+    CHECK(company.snapshot()->state.treasury == 3000 && game.markers.size() == 9);
     select("Buy business");
     CHECK(company.snapshot()->state.treasury == 0 && game.markers.size() == 10);
     CHECK(company.shutdown());

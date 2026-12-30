@@ -388,6 +388,17 @@ void PhoneMenu::crew(const Snapshot& snapshot) {
     }
 }
 
+void PhoneMenu::shift(const PropertyDef& def, const PropertyState& site) {
+    if (site.shift_done) {
+        add("Shift complete", "Next shift after payday");
+        return;
+    }
+    auto work = action(Action::work_shift);
+    work.property = def.id;
+    command("Work a shift", work, def.id.starts_with("walkin-") ? "Inside / +20 staff XP" : "At pin / +20 staff XP");
+    rows_.back().value = "+" + dollars(150 * site.level);
+}
+
 void PhoneMenu::properties(const Snapshot& snapshot) {
     const auto& state = snapshot.state;
     if (page_ == Page::sale) {
@@ -414,26 +425,29 @@ void PhoneMenu::properties(const Snapshot& snapshot) {
             add(here->second.name, owned ? "Manage this property" : "View saved listing",
                 [this, id] { show(Page::property, 0, id); });
             rows_.back().destination = id;
-        } else if (snapshot.indoors) add("Interior detected", "Buy or list this spot");
-        else add("Enter a building", "On foot / outside missions");
-        for (bool business : {false, true}) {
-            auto list = action(Action::list_room);
-            list.text = business ? "business" : "hideout";
-            command(business ? "List business" : "List hideout", list, "Free / save under For sale");
-        }
-        for (bool business : {false, true}) {
-            const auto def = walk_in_site(business, 1, {});
-            auto buy = action(Action::buy_room);
-            buy.text = business ? "business" : "hideout";
-            command(business ? "Buy business" : "Buy hideout", buy,
-                    dollars(def.base_daily_income - def.base_upkeep) + "/day before wages");
-            rows_.back().value = dollars(def.purchase_price);
-            const auto need = def.purchase_price - state.treasury;
-            if (need > 0) {
-                auto deposit = action(Action::deposit);
-                deposit.amount = need;
-                command("Deposit " + dollars(need), deposit, "From wallet / then select Buy");
-            } else add("Fully funded", "Select Buy above to purchase");
+            if (owned) shift(here->second, state.properties.at(id));
+        } else {
+            if (snapshot.indoors) add("Interior detected", "Buy or list this spot");
+            else add("Enter a building", "On foot / outside missions");
+            for (bool business : {false, true}) {
+                auto list = action(Action::list_room);
+                list.text = business ? "business" : "hideout";
+                command(business ? "List business" : "List hideout", list, "Free / save under For sale");
+            }
+            for (bool business : {false, true}) {
+                const auto def = walk_in_site(business, 1, {});
+                auto buy = action(Action::buy_room);
+                buy.text = business ? "business" : "hideout";
+                command(business ? "Buy business" : "Buy hideout", buy,
+                        dollars(def.base_daily_income - def.base_upkeep) + "/day before wages");
+                rows_.back().value = dollars(def.purchase_price);
+                const auto need = def.purchase_price - state.treasury;
+                if (need > 0) {
+                    auto deposit = action(Action::deposit);
+                    deposit.amount = need;
+                    command("Deposit " + dollars(need), deposit, "From wallet / then select Buy");
+                } else add("Fully funded", "Select Buy above to purchase");
+            }
         }
         for (const auto& [id, point] : state.sites) {
             if (!id.starts_with("entry-") || snapshot.catalog.contains(id)) continue;
@@ -506,12 +520,7 @@ void PhoneMenu::properties(const Snapshot& snapshot) {
         }
         else {
             const auto& p = found->second;
-            if (def.coords_verified) {
-                if (p.shift_done) add("Shift complete", "Next shift after payday");
-                else command("Work a shift", property_command(Action::work_shift),
-                    def.id.starts_with("walkin-") ? "Inside / +20 staff XP" : "At pin / +20 staff XP");
-                if (!p.shift_done) rows_.back().value = "+" + dollars(150 * p.level);
-            }
+            if (def.coords_verified) shift(def, p);
             if (state.headquarters == property_) add("Base of operations", "Active HQ");
             else command("Make headquarters", property_command(Action::set_headquarters), "Move the HQ marker here");
             add("Level " + std::to_string(p.level) + " / " + std::to_string(def.max_level),
@@ -616,7 +625,7 @@ void PhoneMenu::settings(const Snapshot& snapshot) {
     update("Walk-in pins", next, current.entrance_blips ? "On / Observed entrances" : "Off / Owned still shown");
     next = current;
     next.route_blips = !current.route_blips;
-    update("Route suggestions", next, current.route_blips ? "On / Doors unconfirmed" : "Off / Observed only");
+    update("Route suggestions", next, current.route_blips ? "On / Sites list only" : "Off / Observed only");
     add("Streaming radius", std::to_string(static_cast<int>(current.spawn_radius)) + " m spawn / " +
         std::to_string(static_cast<int>(current.despawn_radius)) + " m release", [this, current] {
             auto cmd = action(Action::settings);

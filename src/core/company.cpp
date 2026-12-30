@@ -742,15 +742,14 @@ void Company::tick(Seconds now) {
             distance_squared(route.second, player->position) > 160 * 160 ||
             std::ranges::any_of(state_.sites, [&](const auto& site) {
                 return (site.first.starts_with("entry-") || site.first.starts_with("walkin-")) &&
-                    distance_squared(route.second, site.second) < 225;
+                    distance_squared(route.second, site.second) < 625;
             });
     });
     if (routes != nearby_) {
         nearby_ = std::move(routes);
         changed = true;
     }
-    for (const auto& [id, point] : nearby_)
-        markers.emplace("route/" + id, Marker{point, 0, MarkerStyle::front_business, "Possible walk-in " + id.substr(6)});
+    // Unverified routes are GPS choices in Sites. Only observed doors earn entrance pins.
     blips_.reconcile(markers, game_);
     if (refresh_wallet(player->handle, now)) changed = true;
     if (changed) publish();

@@ -47,6 +47,7 @@ private:
     void overview(const Snapshot&);
     void crew(const Snapshot&);
     void properties(const Snapshot&);
+    void shift(const PropertyDef&, const PropertyState&);
     void settings(const Snapshot&);
     void show(Page, MemberId member = 0, std::string property = {});
     void start_edit(Command, std::string prompt, std::string initial = {});
