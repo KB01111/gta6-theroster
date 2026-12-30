@@ -24,7 +24,8 @@ public:
 #endif
 
     std::optional<Player> player() override;
-    std::optional<PedCandidate> recruit_target(const Player&, std::span<const EntityHandle>) override;
+    EntityHandle interaction_target() override;
+    std::optional<PedCandidate> recruit_target(const Player&, std::span<const EntityHandle>, EntityHandle focus = 0) override;
     bool near_player(EntityHandle, const Player&, float radius) override;
     EntityState entity_state(EntityHandle) override;
     bool adopt(EntityHandle) override;
@@ -107,6 +108,9 @@ private:
     EntityHandle next_entity_{1};
     EntityHandle current_player_{};
     Entity player_ped_;
+    Entity focused_ped_{};
+    EntityHandle focus_token_{};
+    std::uint64_t focus_model_{};
     Entity last_vehicle_{};
     std::chrono::steady_clock::time_point next_boarding_{};
     std::vector<Entity> escort_groups_;

@@ -72,7 +72,11 @@ Open **Crew → [member] → Gear & vehicle** from the phone or F6. Use the D-pa
 
 Use **Sell property** from the property page, even from a distance. **Keep property** cancels. **Confirm sale** credits half the purchase and upgrade costs to your treasury and resets upgrades, turf and rackets. Manual staff move to the bench and automatic staff take new assignments. Selling your HQ clears its designation. Finish or cancel patrols involving the property first. Sold walk-ins remain listed until you remove them.
 
-Versions 0.7.x upgrade company saves to schema 7. Back up company data first. Restore the matching backup if you downgrade.
+Walk into a building outside missions and stay inside for two seconds to mark the doorway. **Walk-in pins** controls these visited entrances and unowned walk-in listings separately from **For sale pins**. The map can remember 32 discovered entrances. Listing or buying a nearby walk-in replaces the discovery pin. Door access may change during missions.
+
+On Suspect Native, hold **LT** within 5 m of a person until the interaction prompt appears. Use **D-pad Right** for recruitment or crew equipment. Release LT and choose with A. A new recruit goes directly to gear selection. If your target leaves, focus again. Story characters and combatants are excluded.
+
+Versions 0.7.x and 0.8.0 upgrade company saves to schema 7. Back up company data first. Restore the matching backup if you downgrade.
 
 - **Duke 1922** assigns a service pistol. **Copy my weapon** uses your equipped weapon type. Draw it before opening F6. Close the panel to let the game load it. **Original weapon** restores the recruitment selection.
 - **Armor vest** adds 100 to maximum health on deployment. It does not refill continuously.

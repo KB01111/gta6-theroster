@@ -40,7 +40,9 @@ struct MockGameBackend final : IGameBackend {
     }
 
     std::optional<Player> player() override { return current_player; }
-    std::optional<PedCandidate> recruit_target(const Player&, std::span<const EntityHandle>) override { return target; }
+    EntityHandle focus{};
+    EntityHandle interaction_target() override { return focus; }
+    std::optional<PedCandidate> recruit_target(const Player&, std::span<const EntityHandle>, EntityHandle = 0) override { return target; }
     EntityState entity_state(EntityHandle id) override {
         const auto it = entities.find(id);
         return it == entities.end() ? EntityState::missing : it->second;

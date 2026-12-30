@@ -13,6 +13,10 @@ namespace shellco {
 
 using MemberId = std::uint64_t;
 using EntityHandle = std::uint64_t;
+
+inline std::string entrance_name(const std::string& id) {
+    return "Walk-in " + id.substr(6);
+}
 using MarkerHandle = std::uint64_t;
 using Money = std::int64_t;
 using Seconds = std::int64_t;
@@ -159,6 +163,7 @@ struct Settings {
     Money recovery_cost{250};
     int max_catchup_days{2};
     bool sale_blips{true};
+    bool entrance_blips{true};
 };
 
 struct CompanyState {

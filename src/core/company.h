@@ -17,12 +17,14 @@ struct Snapshot {
     std::string result;
     bool indoors{};
     std::string current_walk_in;
+    FocusTarget hire;
 };
 
 class Company {
 public:
     Company(IGameBackend&, const std::filesystem::path& mod_directory);
     void tick(Seconds wall_time);
+    FocusTarget interaction_target();
     bool shutdown() noexcept;
     void flush() noexcept;
     bool quiesced() const { return quiesced_; }
@@ -31,6 +33,7 @@ public:
 
 private:
     void advance_patrol(const Player&, Seconds);
+    bool discover_entrance(const Player&, Seconds);
     void publish();
     bool save() noexcept;
     bool refresh_wallet(EntityHandle player, Seconds now);
@@ -54,6 +57,10 @@ private:
     std::optional<Money> wallet_;
     bool indoors_{};
     std::string current_walk_in_;
+    FocusTarget hire_{};
+    std::optional<Player> last_outside_;
+    std::optional<Position> doorway_;
+    Seconds last_outside_time_{};
     std::optional<Money> expected_wallet_;
     EntityHandle wallet_owner_{};
     std::optional<Seconds> last_wallet_read_;

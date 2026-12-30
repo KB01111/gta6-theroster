@@ -20,6 +20,7 @@ VhEventHandler on_event{};
 void* event_context{};
 uint32_t tile{}, focused{}, pad_mask{}, owner_mask{};
 bool visible{}, owner{};
+BYTE trigger{};
 bool valid_calls{true};
 int held{}, layers{}, draws{}, recordings{}, frees{};
 std::vector<std::string> labels;
@@ -45,6 +46,7 @@ VH_API BOOL phoneScreenOpen() { return visible; }
 VH_API BOOL phoneScreenShow(int) { return TRUE; }
 VH_API BOOL getFlowState(VhFlow*) { return FALSE; }
 VH_API int getPadKind() { return 1; }
+VH_API BOOL getPadState(VhPad* pad) { pad->leftTrigger = trigger; return TRUE; }
 VH_API BOOL keyIsDown(int key) { return held == key; }
 VH_API void blockGameInput(uint32_t mask) { owner_mask = mask; }
 VH_API int inputOwnerPush(HMODULE, const char*, uint32_t mask) {
@@ -248,6 +250,42 @@ int main() try {
     frame(VK_GAMEPAD_B);
     frame(VK_ESCAPE);
     CHECK(!owner && !phone.panel_open());
+    frame();
+    frame();
+    trigger = 180;
+    game.focus = 42;
+    frame();
+    CHECK(shows("D-pad Right   Gear & weapons") && !owner);
+    frame(VK_GAMEPAD_DPAD_RIGHT);
+    CHECK(phone.panel_open() && shows("Armor vest"));
+    trigger = 0;
+    frame(VK_GAMEPAD_B);
+    frame(VK_GAMEPAD_B);
+    frame(VK_GAMEPAD_B);
+    frame();
+    CHECK(!phone.panel_open());
+    trigger = 200;
+    game.focus = 43;
+    frame();
+    CHECK(shows("D-pad Right   Recruit"));
+    frame(VK_GAMEPAD_DPAD_RIGHT);
+    CHECK(shows("Recruit bodyguard"));
+    trigger = 0;
+    frame(VK_GAMEPAD_A);
+    company.tick(111);
+    frame();
+    CHECK(company.snapshot()->state.members.size() == 1);
+    CHECK(company.snapshot()->result == "Target left / focus again");
+    game.target->handle = 43;
+    game.entities[43] = EntityState::alive;
+    frame(VK_GAMEPAD_A);
+    company.tick(112);
+    frame();
+    CHECK(company.snapshot()->state.members.size() == 2 && shows("Duke 1922"));
+    frame(VK_GAMEPAD_A);
+    company.tick(113);
+    frame();
+    CHECK(game.equipment.at(43).weapon == service_pistol);
     CHECK(phone.shutdown() && !on_event && !tile && frees == layers && valid_calls);
     std::cout << "PASS Native phone and F6 frames, controls and cleanup\n";
 } catch (const std::exception& e) {

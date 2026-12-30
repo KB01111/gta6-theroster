@@ -23,6 +23,7 @@ struct Command {
     std::string property;
     std::string text;
     Settings settings;
+    EntityHandle focus{};
 };
 
 class CommandQueue {

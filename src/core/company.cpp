@@ -52,7 +52,7 @@ Company::Company(IGameBackend& game, const std::filesystem::path& mod)
 
 void Company::publish() {
     snapshot_.store(std::make_shared<const Snapshot>(Snapshot{state_, catalog_, project_day(state_, catalog_), wallet_,
-        result_, indoors_, current_walk_in_}));
+        result_, indoors_, current_walk_in_, hire_}));
 }
 
 bool Company::refresh_wallet(EntityHandle player, Seconds now) {
@@ -376,6 +376,14 @@ std::string Company::mutate(CompanyState& next, const Command& command, const Pl
     throw std::runtime_error("Action declined. Check funds, ownership, slots, and verified coordinates.");
 }
 
+FocusTarget Company::interaction_target() {
+    const auto handle = game_.interaction_target();
+    if (!handle) return {};
+    for (const auto& [id, member] : state_.members)
+        if (streamer_.handle(id) == handle) return {handle, id};
+    return {handle, 0};
+}
+
 void Company::execute(const Command& command, const Player& player, Seconds now, Seconds game_time) {
     switch (command.action) {
     case Action::recruit_auto:
@@ -387,7 +395,9 @@ void Company::execute(const Command& command, const Player& player, Seconds now,
             next.settings.squad_follow = true;
         }
         const auto known = streamer_.handles();
-        const auto ped = game_.recruit_target(player, known);
+        const auto ped = game_.recruit_target(player, known, command.focus);
+        if (command.focus && (!ped || ped->handle != command.focus))
+            throw std::runtime_error("Target left / focus again");
         if (!ped) throw std::runtime_error("No eligible street pedestrian in reach");
         const auto member = recruit_member(next, *ped, player.handle, known, game_time);
         if (!member) throw std::runtime_error("Recruitment declined");
@@ -416,6 +426,7 @@ void Company::execute(const Command& command, const Player& player, Seconds now,
         }
         try { save_company(save_path_, next); }
         catch (...) { streamer_.detach(id, game_); throw; }
+        if (command.focus) hire_ = {command.focus, id};
         state_ = std::move(next);
         dirty_ = false;
         result_ = message;
@@ -458,6 +469,9 @@ void Company::execute(const Command& command, const Player& player, Seconds now,
         auto next = state_;
         const bool buying = command.action == Action::buy_room;
         if (buying && !buy_property(next, site, now)) throw std::runtime_error("Deposit more funds first");
+        std::erase_if(next.sites, [&](const auto& entry) {
+            return entry.first.starts_with("entry-") && distance_squared(site.coords, entry.second) < 625;
+        });
         next.sites[site.id] = site.coords;
         auto placed = catalog_;
         placed.emplace(site.id, site);
@@ -477,6 +491,11 @@ void Company::execute(const Command& command, const Player& player, Seconds now,
         result_ = "Company saved";
         return;
     case Action::waypoint: {
+        if (command.property.starts_with("entry-") && state_.sites.contains(command.property)) {
+            if (!game_.waypoint(state_.sites.at(command.property))) throw std::runtime_error("Waypoint unavailable");
+            result_ = "GPS to " + entrance_name(command.property);
+            return;
+        }
         const auto found = catalog_.find(command.property);
         if (found == catalog_.end() || !found->second.coords_verified || !game_.waypoint(found->second.coords)) {
             throw std::runtime_error("Waypoint unavailable");
@@ -565,9 +584,49 @@ void Company::advance_patrol(const Player& player, Seconds now) {
     publish();
 }
 
+bool Company::discover_entrance(const Player& player, Seconds now) {
+    if (!player.exploring || !valid_site(player.position)) {
+        last_outside_.reset();
+        doorway_.reset();
+        return false;
+    }
+    if (!player.indoors) {
+        last_outside_ = player;
+        last_outside_time_ = now;
+        doorway_.reset();
+        return false;
+    }
+    if (!last_outside_ || last_outside_->handle != player.handle || now < last_outside_time_ ||
+        now - last_outside_time_ > 4) return false;
+    if (!doorway_) {
+        if (distance_squared(player.position, last_outside_->position) <= 64)
+            doorway_ = last_outside_->position;
+        else last_outside_.reset();
+        return false;
+    }
+    // Two indoor observations after an on-foot crossing exclude transient room hits.
+    const auto entrance = *doorway_;
+    last_outside_.reset();
+    doorway_.reset();
+    if (distance_squared(player.position, entrance) > 144 || state_.sites.size() >= catalog_limit - walk_in_limit) return false;
+    for (const auto& [id, point] : state_.sites) {
+        if (id.starts_with("entry-") && distance_squared(point, entrance) < 100) return false;
+        if (id.starts_with("walkin-") && distance_squared(point, entrance) < 625) return false;
+    }
+    for (int n = 1; n <= 32; ++n) {
+        const auto id = "entry-" + std::to_string(n);
+        if (state_.sites.contains(id) || catalog_.contains(id)) continue;
+        state_.sites.emplace(id, entrance);
+        game_.notify(entrance_name(id) + " discovered / Sites");
+        return true;
+    }
+    return false;
+}
+
 void Company::tick(Seconds now) {
     if (quiesced_) return;
     auto commands = commands_.drain();
+    hire_ = {};
     if (preparing_unload_ || std::ranges::any_of(commands, [](const auto& command) { return command.action == Action::prepare_unload; })) {
         preparing_unload_ = true;
         quiesced_ = shutdown();
@@ -577,6 +636,8 @@ void Company::tick(Seconds now) {
     }
     const auto player = game_.player();
     if (!player) {
+        last_outside_.reset();
+        doorway_.reset();
         if (refresh_wallet(0, now) || !commands.empty() || indoors_) {
             indoors_ = false;
             current_walk_in_.clear();
@@ -603,6 +664,7 @@ void Company::tick(Seconds now) {
         dispatch_crew(state_, catalog_, now);
         changed = true;
     }
+    if (discover_entrance(*player, now)) changed = true;
     dirty_ = dirty_ || changed;
     // Crossing a doorway changes the menu, not the persisted company.
     if (indoors_ != player->indoors) {

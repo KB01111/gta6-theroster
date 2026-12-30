@@ -138,12 +138,34 @@ std::optional<Player> ViceHookBackend::player() {
         current_player_ = next_entity_++;
     }
     const auto room = INTERIOR::GET_INTERIOR_FROM_ENTITY(ped);
-    const bool inside = room && INTERIOR::IS_VALID_INTERIOR(room) &&
-        !exists(PED::GET_VEHICLE_PED_IS_USING(ped, FALSE)) && (!phone_ || !phone_->mission_active());
-    return Player{current_player_, coords, inside};
+    const bool exploring = !exists(PED::GET_VEHICLE_PED_IS_USING(ped, FALSE)) && (!phone_ || !phone_->mission_active());
+    return Player{current_player_, coords, exploring && room && INTERIOR::IS_VALID_INTERIOR(room), exploring};
 }
 
-std::optional<PedCandidate> ViceHookBackend::recruit_target(const Player& player, std::span<const EntityHandle> known) {
+EntityHandle ViceHookBackend::interaction_target() {
+    if (!script_thread() || !exists(player_ped_) || PLAYER::PLAYER_PED_ID() != player_ped_ ||
+        (phone_ && phone_->mission_active())) return 0;
+    verified::EntityBuffer target{};
+    const auto index = PLAYER::GET_PLAYER_INDEX();
+    if (!PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY(index, target.address(), FALSE, FALSE) &&
+        !PLAYER::GET_PLAYER_TARGET_ENTITY(index, target.address())) return 0;
+    const auto ped = target.entity;
+    if (!exists(ped) || ped == player_ped_ || !ENTITY::IS_ENTITY_A_PED(ped) || !PED::IS_PED_HUMAN(ped) ||
+        PED::IS_PED_A_PLAYER(ped) || dead(ped) || distance_squared(position(ped), position(player_ped_)) > 25) return 0;
+    for (const auto& [id, entry] : peds_) if (entry.owned && entry.ped == ped) return id;
+    if (ENTITY::IS_ENTITY_A_MISSION_ENTITY(ped) || PED::IS_PED_IN_COMBAT(ped, player_ped_) ||
+        std::ranges::find(released_ambient_, ped) != released_ambient_.end()) return 0;
+    const auto model = vh::invoke<std::uint64_t>(verified::get_model, ped);
+    if (!model) return 0;
+    if (focused_ped_ != ped || focus_model_ != model) {
+        focused_ped_ = ped;
+        focus_model_ = model;
+        focus_token_ = next_entity_++;
+    }
+    return focus_token_;
+}
+
+std::optional<PedCandidate> ViceHookBackend::recruit_target(const Player& player, std::span<const EntityHandle> known, EntityHandle focus) {
     if (!script_thread() || player.handle != current_player_) return std::nullopt;
     if (phone_ && phone_->mission_active()) {
         warn_once("Recruitment is unavailable during a story mission");
@@ -163,7 +185,7 @@ std::optional<PedCandidate> ViceHookBackend::recruit_target(const Player& player
         if (!valid_position(coords) || distance_squared(coords, player.position) > 18 * 18) return std::nullopt;
         const auto model = vh::invoke<std::uint64_t>(verified::get_model, ped);
         if (!model) return std::nullopt;
-        const auto id = next_entity_++;
+        const auto id = focus ? focus : next_entity_++;
         const auto hp = ENTITY::GET_ENTITY_MAX_HEALTH(ped, FALSE);
         const auto weapon = vh::invoke<std::uint32_t>(verified::get_selected_weapon, ped);
         peds_.emplace(id, PedEntry{ped});
@@ -179,6 +201,12 @@ std::optional<PedCandidate> ViceHookBackend::recruit_target(const Player& player
         return result;
     };
 
+    if (focus) {
+        if (focus != focus_token_ || !exists(focused_ped_) || peds_.contains(focus) ||
+            distance_squared(position(focused_ped_), player.position) > 25 ||
+            vh::invoke<std::uint64_t>(verified::get_model, focused_ped_) != focus_model_) return std::nullopt;
+        return candidate(focused_ped_);
+    }
     verified::EntityBuffer target{};
     if (vh::invoke<BOOL>(verified::get_target, PLAYER::GET_PLAYER_INDEX(), target.address())) {
         if (auto result = candidate(target.entity)) return result;

@@ -26,6 +26,13 @@ void PhoneMenu::open(Company& company) {
     show(Page::list);
 }
 
+void PhoneMenu::interact(Company& company, FocusTarget target) {
+    open(company);
+    view_ = View::crew;
+    focus_ = target.handle;
+    show(target.member ? Page::equipment : Page::recruit, target.member);
+}
+
 void PhoneMenu::sync(const Company& company) {
     const auto next = company.snapshot();
     if (next == snapshot_) return;
@@ -33,7 +40,10 @@ void PhoneMenu::sync(const Company& company) {
     snapshot_ = next;
     if (pending_) message_ = next->result;
     const bool adding_site = pending_ && page_ == Page::walk_in && previous;
+    const bool hired = pending_ && page_ == Page::recruit && next->hire.handle == focus_ &&
+        next->state.members.contains(next->hire.member);
     pending_ = false;
+    if (hired) return show(Page::equipment, next->hire.member);
     if ((page_ == Page::property || page_ == Page::sale) && !next->catalog.contains(property_)) return show(Page::list);
     if (page_ == Page::sale && (!next->state.properties.contains(property_) || !next->state.properties.at(property_).owned)) {
         owned_filter_ = false;
@@ -106,6 +116,7 @@ bool PhoneMenu::can_route() const {
 std::string PhoneMenu::context() const {
     const auto& state = snapshot_->state;
     if (page_ == Page::gang) return state.name;
+    if (page_ == Page::recruit) return "Street recruitment";
     if (page_ == Page::staff) return pending_role_ == Role::guard ? "Choose a guard" : "Choose a manager";
     if (page_ == Page::assign_property) return "Choose a posting";
     if (page_ == Page::ledger) return "Transactions";
@@ -228,6 +239,15 @@ void PhoneMenu::overview(const Snapshot& snapshot) {
 
 void PhoneMenu::crew(const Snapshot& snapshot) {
     const auto& state = snapshot.state;
+    if (page_ == Page::recruit) {
+        auto hire = action(Action::recruit_bodyguard);
+        hire.focus = focus_;
+        command("Recruit bodyguard", hire, "$100/day / Choose gear next");
+        hire.action = Action::recruit_auto;
+        command("Recruit for auto duty", hire, "$100/day / Auto assignment");
+        add("Stay within 5 m", "Only the selected person can join");
+        return;
+    }
     if (page_ == Page::assign_property) {
         for (const auto& [id, def] : snapshot.catalog) {
             const auto p = state.properties.find(id);
@@ -415,6 +435,13 @@ void PhoneMenu::properties(const Snapshot& snapshot) {
                 command("Deposit " + dollars(need), deposit, "From wallet / then select Buy");
             } else add("Fully funded", "Select Buy above to purchase");
         }
+        for (const auto& [id, point] : state.sites) {
+            if (!id.starts_with("entry-") || snapshot.catalog.contains(id)) continue;
+            auto route = action(Action::waypoint);
+            route.property = id;
+            command(entrance_name(id), route, "Visited entrance / Set GPS");
+            rows_.back().destination = id;
+        }
         return;
     }
     if (page_ == Page::staff) {
@@ -577,7 +604,10 @@ void PhoneMenu::settings(const Snapshot& snapshot) {
     update("Squad map markers", next, yes(current.squad_blips));
     next = current;
     next.sale_blips = !current.sale_blips;
-    update("For sale pins", next, current.sale_blips ? "On / Show all sites" : "Off / Owned sites only");
+    update("For sale pins", next, current.sale_blips ? "On / Fixed sites" : "Off / Hide fixed listings");
+    next = current;
+    next.entrance_blips = !current.entrance_blips;
+    update("Walk-in pins", next, current.entrance_blips ? "On / Visited entrances" : "Off / Owned still shown");
     add("Streaming radius", std::to_string(static_cast<int>(current.spawn_radius)) + " m spawn / " +
         std::to_string(static_cast<int>(current.despawn_radius)) + " m release", [this, current] {
             auto cmd = action(Action::settings);
@@ -661,7 +691,7 @@ bool PhoneMenu::input(Button button, char character) {
         return true;
     }
     if (button == Button::back || button == Button::erase) {
-        if (page_ == Page::list) return false;
+        if (page_ == Page::list || page_ == Page::recruit) return false;
         else if (page_ == Page::equipment || page_ == Page::assign_property) {
             const bool gear = page_ == Page::equipment;
             show(Page::member, member_);

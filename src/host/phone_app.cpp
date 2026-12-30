@@ -324,6 +324,8 @@ bool NativePhone::shutdown() noexcept {
     subscription_ = 0;
     if (title_layer_) layerFree(title_layer_);
     if (panel_layer_) layerFree(panel_layer_);
+    if (prompt_layer_) layerFree(prompt_layer_);
+    prompt_layer_ = 0;
     title_layer_ = panel_layer_ = 0;
     if (mounted_ && !phoneAppRemove(tile_id) && phoneAppShown(tile_id) >= 0) return false;
     mounted_ = false;
@@ -541,6 +543,36 @@ void NativePhone::frame(Company& company, std::span<const KeyPress> keys) {
     }
 #endif
     poll_launch(company);
+#ifndef SHELLCO_VISE
+    VhPad pad{};
+    if (!had_menu && !panel_open() && game_has_focus() && !phoneScreenOpen() &&
+        getPadState(&pad) && pad.leftTrigger >= 90) {
+        const auto target = company.interaction_target();
+        if (target.handle) {
+            holdGamePad(module_, config::name, XINPUT_GAMEPAD_DPAD_RIGHT);
+            if (std::ranges::any_of(keys, [](auto k) { return k.key == VK_GAMEPAD_DPAD_RIGHT; })) {
+                close();
+                fallback_open_ = using_pad_ = wait_for_launch_release_ = true;
+                menu_.interact(company, target);
+                logger_.write("INFO", target.member ? "Focused crew gear opened" : "Focused recruitment opened");
+            } else {
+                const bool gear = target.member != 0;
+                if (!prompt_layer_ || gear != prompt_gear_) {
+                    const int layer = layerBegin(prompt_layer_);
+                    if (layer > 0) {
+                        prompt_layer_ = layer;
+                        prompt_gear_ = gear;
+                        drawRect(0.674f, 0.63f, 0.291f, 0.052f, ink);
+                        drawText(gear ? "D-pad Right   Gear & weapons" : "D-pad Right   Recruit",
+                                 0.688f, 0.639f, 0.028f, accent, 0);
+                        layerEnd();
+                    }
+                }
+                if (prompt_layer_) layerDraw(prompt_layer_, 0, 0);
+            }
+        }
+    }
+#endif
     if (phone_open_ || fallback_open_) menu_.sync(company);
 #ifndef SHELLCO_VISE
     if (wait_for_launch_release_) {

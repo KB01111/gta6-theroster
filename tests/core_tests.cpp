@@ -722,6 +722,63 @@ void staged_purchase() {
     CHECK(company.shutdown());
 }
 
+void visited_entrances() {
+    TempDirectory folder;
+    std::ofstream(folder.path / "properties.json") << starter_catalog;
+    MockGameBackend game;
+    Company company(game, folder.path);
+    auto& player = *game.current_player;
+    player.exploring = true;
+    const Position entrance{101, 202, 5, 0};
+    player.position = entrance;
+    company.tick(100);
+    player.indoors = true;
+    player.position.x += 40;
+    company.tick(101);
+    company.tick(102);
+    CHECK(company.snapshot()->state.sites.empty());
+    player.indoors = false;
+    player.position = entrance;
+    company.tick(103);
+    player.indoors = true;
+    player.position.x += 2;
+    company.tick(104);
+    CHECK(company.snapshot()->state.sites.empty());
+    company.tick(105);
+    CHECK(company.snapshot()->state.sites.at("entry-1") == entrance);
+    CHECK(game.markers.size() == 9 && company.shutdown());
+    Company resumed(game, folder.path);
+    resumed.tick(106);
+    CHECK(game.markers.size() == 9);
+    auto settings = resumed.snapshot()->state.settings;
+    settings.sale_blips = false;
+    Command filter;
+    filter.action = Action::settings;
+    filter.settings = settings;
+    CHECK(resumed.commands().push(filter));
+    resumed.tick(106);
+    CHECK(game.markers.size() == 1 && game.markers.begin()->second.position == entrance);
+    filter.settings.entrance_blips = false;
+    CHECK(resumed.commands().push(filter));
+    resumed.tick(106);
+    CHECK(game.markers.empty());
+    filter.settings.entrance_blips = filter.settings.sale_blips = true;
+    CHECK(resumed.commands().push(filter));
+    resumed.tick(106);
+    PhoneMenu menu;
+    menu.open(resumed);
+    choose(menu, "Choose a first property");
+    choose(menu, "Walk-in properties");
+    choose(menu, "Walk-in 1");
+    resumed.tick(107);
+    menu.sync(resumed);
+    CHECK(game.destination == entrance);
+    choose(menu, "List hideout");
+    resumed.tick(108);
+    CHECK(game.markers.size() == 9 && !resumed.snapshot()->state.sites.contains("entry-1"));
+    CHECK(resumed.shutdown());
+}
+
 void property_sales() {
     TempDirectory folder;
     std::ofstream(folder.path / "properties.json") << starter_catalog;
@@ -1226,6 +1283,7 @@ int main() {
                            std::pair{"walk-in properties", &walk_in_properties},
                            std::pair{"walk-in listings", &walk_in_listings},
                            std::pair{"property sales", &property_sales},
+                           std::pair{"visited entrances", &visited_entrances},
                            std::pair{"patrol playthrough", &patrol_playthrough}, std::pair{"turf payday", &turf_payday},
                            std::pair{"auto duty", &auto_duty}, std::pair{"auto hiring", &auto_hiring},
                            std::pair{"streaming", &streaming}, std::pair{"economy", &economy},
